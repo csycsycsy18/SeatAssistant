@@ -1,47 +1,34 @@
 package dev.csyverse.seatassistant
 
+import android.content.pm.ApplicationInfo
 import android.os.Bundle
+import android.webkit.CookieManager
+import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.tooling.preview.Preview
+import dev.csyverse.seatassistant.ui.browser.SeatWebScreen
 import dev.csyverse.seatassistant.ui.theme.SeatAssistantTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            // Enables DevTools only for debug builds; release builds never expose a WebView debugging socket.
+            WebView.setWebContentsDebuggingEnabled(true)
+        }
+        CookieManager.getInstance().setAcceptCookie(true)
         enableEdgeToEdge()
         setContent {
             SeatAssistantTheme {
-                Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    Greeting(
-                        name = "Android",
-                        modifier = Modifier.padding(innerPadding)
-                    )
-                }
+                SeatWebScreen()
             }
         }
     }
-}
 
-@Composable
-fun Greeting(name: String, modifier: Modifier = Modifier) {
-    Text(
-        text = "Hello $name!",
-        modifier = modifier
-    )
-}
-
-@Preview(showBackground = true)
-@Composable
-fun GreetingPreview() {
-    SeatAssistantTheme {
-        Greeting("Android")
+    override fun onStop() {
+        super.onStop()
+        // Persist only the WebView's own cookie store so a manually signed-in session survives restart.
+        CookieManager.getInstance().flush()
     }
 }

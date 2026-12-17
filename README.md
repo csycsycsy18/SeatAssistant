@@ -2,7 +2,16 @@
 
 重庆邮电大学图书馆座位预约助手（Android，个人使用）。原网站：https://zw.cqupt.edu.cn/ 。
 
-当前阶段：P0 源码静态检查完成，等待本地基线构建与用户验收；尚无网页或监控功能。
+当前阶段：P0 基线已验收（`p0-approved`）；Batch A 原站 WebView 封装已通过用户真机验收并标记 `batch-a-approved`。当前界面、整页布局缩放、座位视图、登录及正常网页操作均获用户确认。下一阶段 Batch B 待实施。
+
+## 当前能力（Batch A）
+- 默认首页直接加载原网站，保留预约、签到、暂离、记录、收藏等网页原有流程。
+- 仅以 HTTPS 加载页面：`zw.cqupt.edu.cn` 的 CAS 回调与前端认证回调若为 HTTP，会在加载前重写为同路径、同查询参数/片段的 HTTPS 地址；其他 HTTP 与所有非网页 scheme 仍被拦截，平台明文流量保持关闭，混合内容禁止加载，证书错误一律取消。
+- 已移除 WebView 双指放大缩小。目标站采用浏览器式整页缩放：默认 80%，等效于把布局视口由 360 拓宽到 450 CSS px 后整体缩放 0.8，文字、图片、间距和换行共同重排；不修改远程站点文件。比例集中在 `PageZoom.kt` 的 `DEFAULT_PAGE_ZOOM_PERCENT`，可调范围 50–150%。
+- 提供加载进度、网络/超时/HTTP/TLS/渲染异常提示与“重试”，支持网页历史返回。
+- 仅使用 WebView 自身存储保存手动登录后的会话，不读取或导出 Cookie，不保存学号密码，不自动登录；WebView 数据不参与云备份和设备迁移。
+
+Batch B 起才加入原生监控入口与本地模拟任务；真实持续查询和自动预约仍受学校许可约束，当前均未实现。
 
 ## 本地构建（Windows）
 在包含 `gradlew.bat` 的现有工程根目录执行：
@@ -13,9 +22,16 @@
 
 Debug APK 预期路径：`app/build/outputs/apk/debug/app-debug.apk`。使用 Android Studio Run 或本地 ADB 安装。保留现有 SDK、JDK、依赖和 `local.properties`，不要因 P0 主动升级。
 
+本地检查：
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug --console=plain
+.\gradlew.bat :app:lintDebug --console=plain
+```
+
 ## 文档
 - [需求与边界](docs/REQUIREMENTS.md)
 - [架构与基线](docs/ARCHITECTURE.md)
 - [开发进度与验收](docs/PROGRESS.md)
 
-ChatGPT 普通聊天负责代码与交付；用户负责应用变更、Windows 构建、手动登录及真机验收。不使用 Codex。每批验收后再进入下一批。禁止将密码、Cookie、Token、原始 HAR 或签名文件纳入交付和版本库。
+DeepSeek Harness 主开发智能体负责工程实现、构建、测试与版本管理；用户负责必要决策、手动统一身份认证及真机验收。不在真机上自动登录、提交或取消真实预约。每批经用户验收后才提交稳定版本并打标签。禁止将密码、Cookie、Token、原始 HAR 或签名文件纳入交付和版本库。
