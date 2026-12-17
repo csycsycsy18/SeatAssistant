@@ -7,7 +7,7 @@ import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import dev.csyverse.seatassistant.ui.browser.SeatWebScreen
+import dev.csyverse.seatassistant.ui.SeatAssistantApp
 import dev.csyverse.seatassistant.ui.theme.SeatAssistantTheme
 
 class MainActivity : ComponentActivity() {
@@ -21,7 +21,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             SeatAssistantTheme {
-                SeatWebScreen()
+                SeatAssistantApp()
             }
         }
     }

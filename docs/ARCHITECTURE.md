@@ -25,10 +25,28 @@
 
 ## 规划
 - A（已验收，标签 `batch-a-approved`）：见上。用户真机确认界面与各项功能正常。
-- B：原生配置与任务控制，使用本地模拟数据，校验目标日期和完整时段。
+- B（已验收，标签 `batch-b-approved`）：见下。
 - C：座位模型与 provider/repository，解析及业务测试，获许可后才接真实数据。
 - D：合规后台执行与通知，处理断网、登录失效、超时、失败及显式停止。遵守 Android 系统限制；不保证无限锁屏保活。
 - E：暂缓自动预约；学校许可与正常提交机制确认前不实现。
 - F：UI、稳定性、可复现构建与交付。
 
 Coroutines/Flow、DataStore 为后续优先方案，按阶段引入；Room 仅在实际需要时评估。不引入远端服务或独立认证。WorkManager 不是实时轮询方案，具体后台技术待 D 评估。
+
+## Batch B 实际结构
+- `ui/SeatAssistantApp.kt`：根界面保留 `SeatWebScreen` 存活，同时在其上叠放小型“监控”悬浮入口和全屏 `MonitorScreen`；进入监控时 WebView 仅隐藏不销毁，返回后页面状态保留。
+- `ui/browser/SeatWebScreen.kt`：新增 `backEnabled`、`webViewActive` 参数；监控页打开时 WebView 不可见且不抢返回键。A 阶段网址、缩放、座位视图逻辑未变。
+- `monitor/MonitorModels.kt`：`MonitorConfig`、单任务 `MonitorTask`、模式（当前仅 `NOTIFY_ONLY`）、状态（RUNNING/PAUSED/STOPPED）、暂停原因（USER/APP_RESTARTED）、模拟结果（AVAILABLE/UNAVAILABLE/UNKNOWN）。
+- `monitor/MonitorRules.kt`：纯 Kotlin 校验：08:00–22:00、30 分钟粒度、开始早于结束、日期限今天至后天；今天开始时间必须严格晚于当前时刻；间隔 30–600 秒；日期切换时过期时段自动调整并尽量保持时长；Mock 查询目标匹配。
+- `monitor/MockMonitorData.kt`：本地场馆/区域/座位样例，标记部分座位模拟可用/占用；不联网、不读取真实座位接口。
+- `monitor/MonitorTaskStore.kt`：SharedPreferences + JSON 保存单任务配置、状态、暂停原因、上次查询时间与模拟结果；不保存 Cookie、Token 或账号信息。
+- `monitor/MonitorController.kt`：单任务状态控制。启动/继续时执行一次确定性模拟查询；暂停、停止、删除与手动重新模拟；类加载时将遗留 RUNNING 归一为 PAUSED(APP_RESTARTED)。
+- `ui/monitor/MonitorScreen.kt`：Compose 配置与任务卡 UI；日期/时段可选值随当前时间更新；运行中锁定配置；间隔 30 秒、60 秒、自定义 30–600 秒；显示 Batch B 本地模拟提示。
+
+### Batch B 已确认产品规则
+- 入口采用悬浮按钮，不改动已验收 WebView 默认界面。
+- 单任务；最终支持“仅通知/自动预约”两种模式，B 只实现仅通知模式的配置与模拟展示，系统通知在 D、自动提交在 E。
+- 切后台/锁屏继续运行属于 D 的目标；进程被系统回收或设备重启后不自动运行，重新打开显示暂停，由用户手动继续；登录失效暂停并通知，重新登录后手动继续。
+- 首次启动后台监控再申请通知权限并引导电池白名单（D 实现）；B 不申请任何新权限。
+- 查询间隔预设 30 秒、60 秒，自定义 30–600 秒，默认 60 秒；每次串行查询完成后等待间隔。真实查询接入前仍按学校允许范围执行。
+- 通知只在“不可预约 → 可预约”状态变化时发出一次，持续可预约不重复通知（D 实现）。

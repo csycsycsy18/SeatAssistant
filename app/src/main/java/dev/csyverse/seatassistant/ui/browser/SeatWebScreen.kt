@@ -159,7 +159,11 @@ private sealed interface BrowserLoadState {
 }
 
 @Composable
-fun SeatWebScreen(modifier: Modifier = Modifier) {
+fun SeatWebScreen(
+    modifier: Modifier = Modifier,
+    backEnabled: Boolean = true,
+    webViewActive: Boolean = true,
+) {
     var webView by remember { mutableStateOf<WebView?>(null) }
     var webViewKey by remember { mutableIntStateOf(0) }
     var loadState by remember { mutableStateOf<BrowserLoadState>(BrowserLoadState.Loading) }
@@ -171,7 +175,7 @@ fun SeatWebScreen(modifier: Modifier = Modifier) {
     val httpsOnlyMessage = stringResource(R.string.browser_https_only)
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    BackHandler(enabled = canGoBack && webView != null) {
+    BackHandler(enabled = backEnabled && canGoBack && webView != null) {
         webView?.goBack()
     }
 
@@ -234,7 +238,7 @@ fun SeatWebScreen(modifier: Modifier = Modifier) {
                 },
                 modifier = Modifier.fillMaxSize(),
                 update = { view ->
-                    view.visibility = if (loadState is BrowserLoadState.Error) {
+                    view.visibility = if (!webViewActive || loadState is BrowserLoadState.Error) {
                         View.INVISIBLE
                     } else {
                         View.VISIBLE
