@@ -27,6 +27,7 @@ internal class MonitorTaskStore(context: Context) {
         put("dataSource", task.dataSource.name)
         put("state", task.state.name)
         put("pauseReason", task.pauseReason?.name ?: JSONObject.NULL)
+        put("stopReason", task.stopReason?.name ?: JSONObject.NULL)
         put("lastCheckedAtEpochMs", task.lastCheckedAtEpochMs ?: JSONObject.NULL)
         put("lastResult", task.lastResult?.name ?: JSONObject.NULL)
         put("lastError", task.lastError?.name ?: JSONObject.NULL)
@@ -74,6 +75,11 @@ internal class MonitorTaskStore(context: Context) {
                 null
             } else {
                 MonitorPauseReason.valueOf(root.getString("pauseReason"))
+            },
+            stopReason = if (!root.has("stopReason") || root.isNull("stopReason")) {
+                null
+            } else {
+                MonitorStopReason.valueOf(root.getString("stopReason"))
             },
             lastCheckedAtEpochMs = if (root.isNull("lastCheckedAtEpochMs")) {
                 null

@@ -1,6 +1,6 @@
 # 开发进度
 
-更新时间：2026-12-18。当前分支 `main`；P0 `p0-approved`、Batch A `batch-a-approved`、Batch B `batch-b-approved`、Batch C `batch-c-approved` 均已验收。用户已批准开始 Batch D。
+更新时间：2026-12-18。当前分支 `main`；P0/A/B/C/D 均已验收并打标签。用户已批准进入 Batch E 真实预约提交与结果校验。
 
 | 阶段 | 状态 | 验收 |
 |---|---|---|
@@ -8,7 +8,7 @@
 | A | 已验收（`batch-a-approved`） | 用户真机确认当前界面满意、各项功能正常；CAS 回跳、座位图、整页 80% 缩放、登录与正常操作均通过 |
 | B | 已验收（`batch-b-approved`） | 用户确认通过；悬浮入口、原生配置、日期/时段校验、单任务启停/暂停/继续/删除、本地模拟与持久化通过 |
 | C | 已验收（`batch-c-approved`） | 用户确认通过；真实目录与只读查询、严格解析、108 样本/时间边界/未知状态/异常响应测试、页面结果对照 |
-| D | 待实施 | 前后台/锁屏、通知、断网、失效、停止，遵守平台限制 |
+| D | 已验收（`batch-d-approved`） | 前台服务/常驻通知/周期节拍/提醒/权限引导/停止/到期自动停止/可选1秒高频已由用户验收 |
 | E | 暂缓 | 学校许可及真实正常提交机制均确认 |
 | F | 待实施 | 真机验收、可复现构建、源码/APK/说明 |
 
@@ -19,6 +19,8 @@
 - 2026-12-17：用户确认 Batch B 已验收。Batch B 稳定版本已提交并创建 `batch-b-approved`；验收 APK 为 11,866,586 字节，SHA-256 `13FC1301DD285912D8B49F06461A618343D356D23C6B8169C9DBE0F5D621084D`。
 - Batch C 待实施：真实只读查询与准确性校验；按用户要求当前不进入开发。
 - 2026-12-18：用户确认 Batch C 已验收并批准进入 Batch D。Batch C 稳定版本已提交并创建 `batch-c-approved`；验收 APK 为 12,006,050 字节，SHA-256 `851A75F4FC96E2E8623558910C7E0F69F9AB3D66E943DB885DA1DA9679AC7015`。
+- 2026-12-18：Batch D 已实现并完成真机核心验证，待用户安装最终 APK 验收后提交并创建标签。
+- 2026-12-18：用户确认 Batch D 已审查并批准进入 Batch E；Batch D 已提交并创建 `batch-d-approved`，验收 APK SHA-256 `5EED23CBD848AF49E8FCEE309CED9321BEEB85AC4CC9F769906AB6912EF3098E`。
 
 ## P0 基线（已验收）
 - 工作区：`C:\Users\26979\Projects\SeatAssistant`；`main` 基线 `b67c950 chore: establish P0 project baseline`，含标签 `p0-approved`。Batch A 开始前工作树干净。
@@ -256,6 +258,89 @@
 4. 暂停/继续/重新查询/停止/删除，检查加载中与错误提示不误报；测试断网时“网络连接失败”及恢复后重查。
 5. 如需保留真实任务，运行中强行停止再开，应转为“已暂停（应用重新打开）”；返回网页确认界面与会话仍正常。
 6. 验收通过后再提交 Batch C 并创建标签；当前改动未提交，回退点 `batch-b-approved`。不要点击原站“确认预约”做测试，除非你本人真实需要预约。
+
+## Batch D 实施记录：后台前台服务、周期查询与本地通知（2026-12-18，已验收 `batch-d-approved`）
+
+### 实际改动
+- 新增 `monitor/MonitorService.kt`、`MonitorNotifications.kt`、`MonitorPermissions.kt`、`res/drawable/ic_stat_monitor.xml`；Manifest 注册 `specialUse` 前台服务并添加通知/前台服务/WAKE_LOCK/电池白名单权限；无开机自启。
+- 修改 `MonitorController.kt` 为进程单例（供 UI/Service 共用），加入可用性状态跃迁通知、失败保留上次结果、连续可预约不重复提醒、AUTH_REQUIRED 暂停并提醒、恢复保留上次结果；`MonitorRules.kt` 加入退避/通知跃迁纯规则与 `MonitorScheduleTest`；`SeatAssistantApp.kt` 用 SaveableStateHolder 保留关闭监控页后的表单草稿。
+- 修改 `MonitorScreen.kt`：POST_NOTIFICATIONS 运行时申请、电池白名单对话框（去设置/取消/仍然启动）、后台服务启动/停止衔接、通知/省电提示、运行状态“运行中（后台服务）”、模式“已接入系统通知”。
+- 未改 Gradle/依赖版本、包名或版本号；仍不提交预约、不自动登录、不导出 Cookie/Token。
+
+### 本地验证
+- `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug --console=plain --offline`：成功，最终 `BUILD SUCCESSFUL in 3s`。
+- 单元测试 7 个套件共 **38 项**全部通过：BrowserError 4、PageZoom 2、WebNavigationPolicy 8、模板 1、MonitorRules 14、RemoteSeatParser 6、MonitorSchedule 3；覆盖退避 30→60→120→240→480→600 上限、成功恢复、只通知 unavailable/unknown/null→available、连续 available 不重复。
+- `.\gradlew.bat :app:lintDebug --console=plain --offline`：成功，0 errors、13 warnings（与之前一致，无 D 新增告警；电池白名单入口为显式用户操作并加局部说明）。
+- 截至到期修复时的 APK（已被高频可选改造取代）：`C:\Users\26979\Projects\SeatAssistant\app\build\outputs\apk\debug\app-debug.apk`，12,228,232 字节，2026-12-18 14:22:35，SHA-256 `0C5DCA9F2F07535B850DF1270E3ED1C864823C3BD34E63AC9D10C14D3703E539`。
+- 修复前 D 验证构建哈希为 `E844F03633D1997DB11EA15BF69F6F442F8256A39EA6759A6E51E76E244D7329`/`9B2E423703A498907B42E7CCB4FF783FB879781C0B7050026EFDD7CA8C149CF0`，均已被当前修复包取代。
+
+### 真机验证（V2426A / Android 17，D 验证构建）
+- 通知权限引导：初始 `POST_NOTIFICATIONS: granted=false`；点击保存并启动后系统打开通知设置页，手动允许“允许通知”后权限 granted。返回后再次启动，应用弹出“允许后台运行”说明对话框（去设置/取消/仍然启动）。
+- 电池白名单：选择“去设置”后系统电池优化白名单包含 `user,dev.csyverse.seatassistant`；vivo 电池 > 后台耗电管理 中 SeatAssistant 选项为“允许后台耗电”。未允许时对话框明确说明仍可启动但锁屏可能被终止，未静默改设置。
+- 启动真实监控：文峰图书馆 2F/2FA W-Z2062，12月19日 09:00–12:00，每60秒；首次真实查询“可预约”。`dumpsys activity services` 确认 `MonitorService` 存在、`isForeground=true foregroundId=2000 types=0x40000000`（specialUse）、`startRequested=true`、`stopIfKilled=true`、START_NOT_STICKY 行为。
+- 通知：
+  - 常驻通知 id=2000，渠道 `seat_monitor_service`，低优先级，标题“座位监控运行中”，显示目标、间隔、最近查询时间；展开后有“停止监控”按钮。
+  - 可预约提醒 id=2001，渠道 `seat_monitor_alerts` HIGH，标题“发现可预约座位”，内容“文峰图书馆 · 2F / 2FA · W-Z2062 12月19日 09:00–12:00”。
+  - 后续持续可预约的多轮查询仅更新常驻通知的查询时间，未重复生成新的可预约提醒记录。
+- 后台/锁屏节律：
+  - 屏幕开启、应用退到后台约68秒：常驻通知时间由 13:51:36 → 13:52:36（恰好约60秒一轮），服务保持前台。
+  - 首次锁屏时系统冻结过应用（`isFrozen=true`、WakeLock DISABLED）；确认 vivo 后台耗电管理已选择“允许后台耗电”后重新启动任务复测：锁屏约70秒期间 `mWakefulness=Asleep`、PARTIAL_WAKE_LOCK `SeatAssistant:monitor` 保持有效、`isFrozen=false`，常驻通知查询时间由 13:58:20 → 13:59:21，服务保持前台。说明在系统白名单/允许后台耗电生效后本机锁屏可继续；未做数小时长拷机。
+- 停止操作：展开常驻通知并点击“停止监控”后，`dumpsys activity services` 中 MonitorService 消失、常驻通知消失；读取应用持久化任务确认 `state=STOPPED`、`pauseReason=null`、`dataSource=REAL`、`lastResult=AVAILABLE`。停止有效。
+- 测试后已 `am force-stop` 停止服务，并用测试前备份恢复用户原 `seat_monitor_local.xml`（773 字节，仍是 Batch B 模拟任务，进入监控会提示删除旧任务）。测试中授予的通知权限与系统电池白名单保留（用户已同意引导设置）。
+
+### 待用户验收/补验项
+- 修复后的最终 APK 已成功覆盖安装；当前设备测试任务已删除，应用留在 WebView 首页前台。
+- 点击“发现可预约座位”通知返回应用、崩溃/强杀后重开显示暂停、设备重启后不自动运行、长时间锁屏（30分钟以上）+断网恢复/登录失效 UI 提示，仍需最终包真机确认。登录失效路径在公开只读接口上不会自然触发，已做纯逻辑/映射准备。
+- vivo 若在更长锁屏后仍中断，请确认系统 设置 > 电池 > 后台耗电管理 中 SeatAssistant 为“允许后台耗电”，且未开启限制性的睡眠/省电模式；App 不绕过系统限制。
+- 本轮验证均为真实只读 GET，未点击任何预约确认；无自动提交（E）。
+
+### 真机验收步骤（安装最终 APK 后）
+1. 解锁手机，安装最终 APK（覆盖安装，保留数据）。打开应用，进入“监控”；如仍有旧版模拟任务，点击“删除旧版模拟任务”。
+2. 选择真实场馆/区域/座位与有效日期时段；查询间隔现可设1/5/10/30/60或自定义1–600秒（默认仍60）。首次启动确认通知权限引导（本机已授予）及电池省电说明；如系统曾关闭权限请按引导开启。
+3. 选择一个当前真实可预约座位，点击“保存并启动”：应出现常驻“座位监控运行中”通知及“发现可预约座位”提醒（只读，不要点原站确认预约做测试）。
+4. 返回桌面或锁屏，等待至少1–2个间隔（30秒建议等70秒，60秒等130秒）；重新查看通知栏/解锁，常驻通知的最近查询时间应推进；持续可预约期间提醒不重复。
+5. 展开常驻通知点击“停止监控”，确认通知消失且再等待不再更新；重开任务卡应为“已停止”。测试暂停/继续、删除同样停止服务。
+6. 运行中从系统设置强行停止应用再打开，任务应为“已暂停（应用重新打开）”，不自动启动服务；重启手机后再打开同样需手动继续。
+7. 如某次锁屏后时间不更新，记录等待时长并检查 vivo“后台耗电管理”是否仍为允许后台耗电；反馈实际问题。
+8. 验收通过后再提交 Batch D 并创建标签；当前改动未提交，回退点 `batch-c-approved`。
+
+### 目标时段到期自动停止修复（2026-12-18，已真机验证）
+- 用户指出：12:00 创建 14:00–22:00 任务，到 14:00 仍不可预约时应自动停止并通知，而非继续旧时段或顺延。核查确认原 D 循环只检查 RUNNING，没有接上此前确认的到期停止规则；随后修复。
+- 修改：`MonitorModels` 增加 `MonitorStopReason.TARGET_STARTED_OR_EXPIRED` 与 `MonitorTask.stopReason`；`MonitorTaskStore` 向前兼容读写；`MonitorRules` 增加本地时间到期判断与目标开始 epoch；`MonitorService` 将每次等待截断到目标开始时刻（即便间隔更长也会准时醒来到期）；`MonitorController.expireIfTargetStarted()` 在循环/查询前、网络返回后检查，到期置 STOPPED、清 pauseReason、写 stopReason，不再发起新请求、不发可预约提醒，保留最后查询结果/错误；`MonitorNotifications` 新增 ID 2003 高优先级通知，标题“目标时段已开始/已过期，请重新配置”；`MonitorScreen` 停止状态显示“已停止（目标时段已开始或过期）”。
+- 单测新增 2 项（总计 **40 项**）：目标开始前1秒未到期、恰在开始时刻与之后到期、更早日期未到期/次日到期；上海时区与UTC的目标开始 epoch 换算。全部40项通过；Lint 0 errors、13 warnings；最终 APK 已安装且哈希与本地一致（见上）。
+- 真机端到端验证：14:25:33 创建今日真实任务 `W-Z2060`，目标时段 **14:30–17:30**，每60秒；首次 14:25:33 查询为“不可预约”。之后每60秒查询，最后一次为 **14:29:34**。到达14:30后：
+  - MonitorService 已消失（无前台服务）；
+  - 常驻通知 id=2000 已消失；
+  - 通知栏出现 id=2003，标题“目标时段已开始/已过期，请重新配置”，内容包含“文峰图书馆 · 2F / 2FA · W-Z2060 12月18日 14:30–17:30”；
+  - 持久化任务 `state=STOPPED`、`stopReason=TARGET_STARTED_OR_EXPIRED`、`lastResult=UNAVAILABLE`、`lastError=null`、`lastChecked=14:29:34`；14:30后无任何新查询；
+  - 打开任务卡显示“已停止（目标时段已开始或过期）”“上次查询 14:29:34：不可预约…”“启动监控/删除任务”，不会自动顺延。
+- 测试任务已通过界面删除，应用回到前台 WebView；未改变真实预约。
+
+### 可选高频查询改造：1 秒下限（2026-12-18，已真机压力验证）
+- 用户批准“可选高频、不改变默认值”的方案：默认仍60秒；预设扩展为1/5/10/30/60秒，自定义范围1–600秒；低于5秒弹窗警告并持续提示；仍串行不并发；失败/限流退避；通知更新节流；短时锁屏压力测试。
+- 代码修改：
+  - `MonitorRules.MIN_INTERVAL_SECONDS=1`，默认60不变；校验/提示文案改为1–600秒。
+  - `MonitorScreen` 预设改为1/5/10/30/60秒+自定义；选择1秒或自定义输入1–4时弹出“高频查询警告”（取消 / 仍然使用 X 秒），确认后表单持续显示耗电、发热、流量、限流警告；自定义范围校验1–600。
+  - `MonitorSchedule.RATE_LIMIT_PAUSE_THRESHOLD=5`、`shouldPauseForRateLimit`；`MonitorService` 连续5次 RATE_LIMITED 暂停任务、停止前台服务并提醒；其余失败仍从设定间隔起翻倍退避，最高600秒；1秒起退避序列2/4/8/16/32…512/600。
+  - `MonitorNotifications.RATE_LIMIT_NOTIFICATION_ID=2004`，提示“座位监控已暂停：请求过于频繁”；`MonitorPauseReason.RATE_LIMITED`，任务卡显示“已暂停（请求过于频繁）”，需手动继续。
+  - `MonitorService.updateOngoing()` 增加约5秒最短刷新间隔（首次/启动强制刷新）；可预约提醒仍由Controller状态跃迁即时发送，不受常驻通知节流影响。
+  - 403仍按AUTH_REQUIRED立即暂停；到期停止规则保留，等待仍截断到目标开始时刻。
+- 本地验证：
+  - `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug --console=plain --offline`：成功，BUILD SUCCESSFUL。
+  - 单元测试7套件共 **42项**全部通过：MonitorRulesTest 16（含1秒有效/0秒无效、到期边界）、MonitorScheduleTest 5（新增1秒退避至600、连续5次限流暂停阈值）、RemoteSeatParserTest 6、其余浏览器/模板21项；0失败/错误/跳过。
+  - Lint：0 errors、13 warnings，无新增告警。
+  - 最终 APK：`C:\Users\26979\Projects\SeatAssistant\app\build\outputs\apk\debug\app-debug.apk`，12,228,232 字节，2026-12-18 17:01:39，SHA-256 `5EED23CBD848AF49E8FCEE309CED9321BEEB85AC4CC9F769906AB6912EF3098E`；已覆盖安装真机，回拉哈希一致。
+- 真机 UI 验证：滚到查询间隔可见 1/5/10/30/60 秒预设；点击“1 秒”弹出“高频查询警告”，正文说明耗电、发热、流量、学校频率限制并建议短时使用；点“仍然使用 1 秒”后表单持续显示警告；未确认前不会把1秒设为当前间隔。默认仍60秒。
+- 真机 1 秒压力测试（V2426A / Android 17）：
+  - 目标：真实只读任务 `W-Z2062`，文峰2F/2FA，12月19日09:00–12:00，查询间隔1秒；17:07:01保存启动，首次查询17:07:05结果“可预约”，发出一次可预约提醒。
+  - 17:07:26切到桌面并锁屏，开始约10分41秒后台压力测试；期间监听服务前台、唤醒锁与进程冻结状态。
+  - 17:13:40中途检查：`mWakefulness=Asleep`、`SeatAssistant:monitor` WakeLock有效、进程`isFrozen=false`，常驻通知最新查询时间17:13:38。
+  - 17:17:46结束检查（持续约10分41秒）：屏幕仍`Asleep`，前台服务仍`isForeground=true`，WakeLock持续有效、未冻结；常驻通知最近查询17:17:42“可预约”；持久化任务`state=RUNNING,lastError=null,lastResult=AVAILABLE`，无429/403/网络错误，无自动暂停或服务终止；电池温度约30.7°C。
+  - 估算：按单次真实响应约40,247字节、单次请求约0.236秒、串行“完成后等1秒”约1.24秒一轮，637秒约执行510次左右，响应正文约20MB；这是基于实测单次数据的估算，不是逐请求计数。设备用USB充电且电量100%，无法据此评估长时间电池消耗；仅作短时高频验证。
+  - 未自然触发429路径；限流暂停阈值/通知代码已实现并通过纯逻辑测试，实际服务器限流响应未发生。
+  - 测试后已强制停止服务，并删除测试任务存储（shared_prefs恢复无任务）；权限与电池白名单保留，应用回到前台 WebView。
+- 结论：1秒下限技术上可运行，短时锁屏实测通过；默认仍60秒，低频/高频为显式可选。长期全天1秒的耗电/流量和学校限流风险仍存在，建议仅临近目标时段短时使用。
+- D仍待用户最终验收；当前改动未提交，回退点 `batch-c-approved`。
 
 ## 后续记录规范
 每批记录变更、实际测试证据、待办和验收。单主工作树；有 Git 则先检查状态，验收后可由用户选择打 tag。未经同意不提交、不重置、不覆盖未提交工作。

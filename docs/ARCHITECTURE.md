@@ -27,7 +27,7 @@
 - A（已验收，标签 `batch-a-approved`）：见上。用户真机确认界面与各项功能正常。
 - B（已验收，标签 `batch-b-approved`）：见下。
 - C（已验收，标签 `batch-c-approved`）：真实只读数据源、严格解析、准确性对照；见文末。
-- D：合规后台执行与通知，处理断网、登录失效、超时、失败及显式停止。遵守 Android 系统限制；不保证无限锁屏保活。
+- D（已验收，标签 `batch-d-approved`）：真实前台服务、周期查询、退避、本地通知、权限/电池引导、可选1秒高频；见文末。
 - E：暂缓自动预约；学校许可与正常提交机制确认前不实现。
 - F：UI、稳定性、可复现构建与交付。
 
@@ -37,18 +37,18 @@ Coroutines/Flow、DataStore 为后续优先方案，按阶段引入；Room 仅�
 - `ui/SeatAssistantApp.kt`：根界面保留 `SeatWebScreen` 存活，同时在其上叠放小型“监控”悬浮入口和全屏 `MonitorScreen`；进入监控时 WebView 仅隐藏不销毁，返回后页面状态保留。
 - `ui/browser/SeatWebScreen.kt`：新增 `backEnabled`、`webViewActive` 参数；监控页打开时 WebView 不可见且不抢返回键。A 阶段网址、缩放、座位视图逻辑未变。
 - `monitor/MonitorModels.kt`：`MonitorConfig`、单任务 `MonitorTask`、模式（当前仅 `NOTIFY_ONLY`）、状态（RUNNING/PAUSED/STOPPED）、暂停原因（USER/APP_RESTARTED）、模拟结果（AVAILABLE/UNAVAILABLE/UNKNOWN）。
-- `monitor/MonitorRules.kt`：纯 Kotlin 校验：08:00–22:00、30 分钟粒度、开始早于结束、日期限今天至后天；今天开始时间必须严格晚于当前时刻；间隔 30–600 秒；日期切换时过期时段自动调整并尽量保持时长；Mock 查询目标匹配。
+- `monitor/MonitorRules.kt`：纯 Kotlin 校验：08:00–22:00、30 分钟粒度、开始早于结束、日期限今天至后天；今天开始时间必须严格晚于当前时刻；间隔 1–600 秒；日期切换时过期时段自动调整并尽量保持时长；Mock 查询目标匹配。
 - `monitor/MockMonitorData.kt`：本地场馆/区域/座位样例，标记部分座位模拟可用/占用；不联网、不读取真实座位接口。
 - `monitor/MonitorTaskStore.kt`：SharedPreferences + JSON 保存单任务配置、状态、暂停原因、上次查询时间与模拟结果；不保存 Cookie、Token 或账号信息。
 - `monitor/MonitorController.kt`：单任务状态控制。启动/继续时执行一次确定性模拟查询；暂停、停止、删除与手动重新模拟；类加载时将遗留 RUNNING 归一为 PAUSED(APP_RESTARTED)。
-- `ui/monitor/MonitorScreen.kt`：Compose 配置与任务卡 UI；日期/时段可选值随当前时间更新；运行中锁定配置；间隔 30 秒、60 秒、自定义 30–600 秒；显示 Batch B 本地模拟提示。
+- `ui/monitor/MonitorScreen.kt`：Compose 配置与任务卡 UI；日期/时段可选值随当前时间更新；运行中锁定配置；间隔预设 1/5/10/30/60 秒、自定义 1–600 秒；低于 5 秒时弹窗确认并持续显示风险提示。
 
 ### Batch B 已确认产品规则
 - 入口采用悬浮按钮，不改动已验收 WebView 默认界面。
 - 单任务；最终支持“仅通知/自动预约”两种模式，B 只实现仅通知模式的配置与模拟展示，系统通知在 D、自动提交在 E。
 - 切后台/锁屏继续运行属于 D 的目标；进程被系统回收或设备重启后不自动运行，重新打开显示暂停，由用户手动继续；登录失效暂停并通知，重新登录后手动继续。
 - 首次启动后台监控再申请通知权限并引导电池白名单（D 实现）；B 不申请任何新权限。
-- 查询间隔预设 30 秒、60 秒，自定义 30–600 秒，默认 60 秒；每次串行查询完成后等待间隔。真实查询接入前仍按学校允许范围执行。
+- 查询间隔预设 1/5/10/30/60 秒，自定义 1–600 秒，默认仍为 60 秒；每次串行查询完成后等待间隔。低于 5 秒须用户明确确认，定位为短时加速选项。
 - 通知只在“不可预约 → 可预约”状态变化时发出一次，持续可预约不重复通知（D 实现）。
 
 ## Batch C 实际结构
@@ -68,3 +68,13 @@ Coroutines/Flow、DataStore 为后续优先方案，按阶段引入；Room 仅�
 - `type=2` 长期专属座位：公开只读查询无法确认本人资格，仅在已明确不可选时返回不可预约，否则返回未知，不猜可预约。
 - 缺字段/非布尔或非数字状态/目标座位号变化/目标缺失 → 未知或 `SEAT_NOT_FOUND`，绝不误报可预约。
 - `MonitorRules.intervalsOverlap` 补充 `[start,end)` 区间模型测试：部分重叠/包含为 true，边界相接与不相交为 false。
+
+## Batch D 实际结构
+- `monitor/MonitorService.kt`：用户启动的前台服务（`foregroundServiceType=specialUse`，`START_NOT_STICKY`）。仅当持久化任务为 RUNNING 且 `dataSource=REAL` 时运行；协程循环按查询完成后的间隔等待，并把等待上限截断到目标开始时刻；调用 `MonitorController.refresh()` 串行只读查询并更新常驻通知（最短约5秒刷新一次）；失败按1/5/10/30/60或自定义基础间隔翻倍退避至600秒，连续5次 RATE_LIMITED 自动暂停并提醒；任务暂停/停止/登录失效/到期后退出。通知“停止监控”动作调用 controller.stop() 并移除前台通知。服务持有带超时的 PARTIAL_WAKE_LOCK（等待间隔+60s，续期/停止释放）。
+- `monitor/MonitorNotifications.kt`：两个渠道：`seat_monitor_service`（LOW，常驻状态）、`seat_monitor_alerts`（HIGH，可预约/登录失效/时段到期）。可预约提醒 ID 2001、失效提醒 2002、到期停止提醒 2003、前台服务 ID 2000；PendingIntent 点击返回 MainActivity；常驻通知带停止动作。通知正文只含目标、时间、间隔与最近结果/错误，不含凭证。
+- `monitor/MonitorPermissions.kt`：通知开关检查、电池优化白名单检查及系统对话框入口（仅用户点击后打开，不静默修改）。
+- `monitor/MonitorController.kt`：进程内单例 `getInstance()` 供 UI 与 Service 共享；结果由非 AVAILABLE 变为 AVAILABLE 时发提醒；查询失败保留上次成功结果仅写 lastError，连续 AVAILABLE 不重复通知；AUTH_REQUIRED 时暂停为 AUTH_EXPIRED 并提醒；恢复时保留上次结果用于过渡判断。`expireIfTargetStarted()` 与 `runCheck` 前后均检查 `now >= 目标日期+开始时间`；到期立即置 STOPPED、stopReason=TARGET_STARTED_OR_EXPIRED、保留最后查询结果/错误、发到期通知，且不再发起网络请求或可预约提醒。
+- `monitor/MonitorRules.kt`：新增 `MonitorSchedule.delaySeconds`（配置间隔 1–600，连续失败每次翻倍、上限 600）、`shouldNotifyAvailability`、`shouldPauseForRateLimit`（连续 5 次限流）；`MIN_INTERVAL_SECONDS=1`、`DEFAULT_INTERVAL_SECONDS=60`。
+- `ui/monitor/MonitorScreen.kt`：运行时通知权限申请、电池白名单说明对话框（可去设置/取消/仍然启动）、启动前权限门控、暂停/停止/删除同时停止服务、后台运行警告、系统通知文字；草稿表单通过根部 SaveableStateHolder 在关闭监控页后保留。
+- `AndroidManifest.xml`：新增 POST_NOTIFICATIONS、FOREGROUND_SERVICE、FOREGROUND_SERVICE_SPECIAL_USE、WAKE_LOCK、REQUEST_IGNORE_BATTERY_OPTIMIZATIONS；注册非导出 MonitorService，specialUse property。无 RECEIVE_BOOT_COMPLETED、无新依赖、无 POST/自动提交权限。
+- 到期规则：`MonitorRules.isTargetStartReached`（到达或超过本地目标开始时间即为 true）与 `targetStartEpochMillis`（按设备本地时区计算等待上限）；不会自动改变日期或开始/结束时间。

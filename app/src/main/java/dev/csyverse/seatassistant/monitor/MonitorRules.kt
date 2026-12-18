@@ -2,6 +2,7 @@ package dev.csyverse.seatassistant.monitor
 
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.util.Locale
 
 internal enum class MonitorValidationError {
@@ -28,7 +29,7 @@ internal object MonitorRules {
     const val SLOT_STEP_MINUTES = 30
     const val DEFAULT_START_MINUTES = 9 * 60
     const val DEFAULT_END_MINUTES = 12 * 60
-    const val MIN_INTERVAL_SECONDS = 30
+    const val MIN_INTERVAL_SECONDS = 1
     const val MAX_INTERVAL_SECONDS = 600
     const val DEFAULT_INTERVAL_SECONDS = 60
 
@@ -139,4 +140,40 @@ internal object MonitorRules {
         secondStart: Int,
         secondEnd: Int,
     ): Boolean = firstStart < secondEnd && secondStart < firstEnd
+
+    fun isTargetStartReached(config: MonitorConfig, now: LocalDateTime): Boolean {
+        val targetStart = config.date.atTime(config.startMinutes / 60, config.startMinutes % 60)
+        return !now.isBefore(targetStart)
+    }
+
+    fun targetStartEpochMillis(
+        config: MonitorConfig,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): Long = config.date
+        .atTime(config.startMinutes / 60, config.startMinutes % 60)
+        .atZone(zoneId)
+        .toInstant()
+        .toEpochMilli()
+}
+
+internal object MonitorSchedule {
+    const val MAX_BACKOFF_SECONDS = 600
+    const val RATE_LIMIT_PAUSE_THRESHOLD = 5
+
+    fun delaySeconds(configuredIntervalSeconds: Int, consecutiveFailures: Int): Int {
+        var delay = configuredIntervalSeconds.coerceIn(
+            MonitorRules.MIN_INTERVAL_SECONDS,
+            MonitorRules.MAX_INTERVAL_SECONDS,
+        )
+        repeat(consecutiveFailures.coerceAtLeast(0)) {
+            delay = (delay * 2).coerceAtMost(MAX_BACKOFF_SECONDS)
+        }
+        return delay
+    }
+
+    fun shouldNotifyAvailability(previous: MonitorResult?, next: MonitorResult): Boolean =
+        next == MonitorResult.AVAILABLE && previous != MonitorResult.AVAILABLE
+
+    fun shouldPauseForRateLimit(consecutiveRateLimits: Int): Boolean =
+        consecutiveRateLimits >= RATE_LIMIT_PAUSE_THRESHOLD
 }

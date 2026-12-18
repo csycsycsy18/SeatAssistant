@@ -20,6 +20,12 @@ internal enum class MonitorTaskState {
 internal enum class MonitorPauseReason {
     USER,
     APP_RESTARTED,
+    AUTH_EXPIRED,
+    RATE_LIMITED,
+}
+
+internal enum class MonitorStopReason {
+    TARGET_STARTED_OR_EXPIRED,
 }
 
 internal enum class MonitorResult {
@@ -84,6 +90,7 @@ internal data class MonitorTask(
     val dataSource: MonitorDataSource = MonitorDataSource.REAL,
     val state: MonitorTaskState,
     val pauseReason: MonitorPauseReason? = null,
+    val stopReason: MonitorStopReason? = null,
     val lastCheckedAtEpochMs: Long? = null,
     val lastResult: MonitorResult? = null,
     val lastError: MonitorError? = null,

@@ -16,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,8 +33,9 @@ import dev.csyverse.seatassistant.ui.monitor.MonitorScreen
 @Composable
 internal fun SeatAssistantApp() {
     val context = LocalContext.current
-    val controller = remember { MonitorController(context.applicationContext) }
+    val controller = remember { MonitorController.getInstance(context.applicationContext) }
     var showMonitor by rememberSaveable { mutableStateOf(false) }
+    val monitorStateHolder = rememberSaveableStateHolder()
 
     Box(modifier = Modifier.fillMaxSize()) {
         SeatWebScreen(
@@ -66,13 +68,15 @@ internal fun SeatAssistantApp() {
         }
 
         if (showMonitor) {
-            MonitorScreen(
-                controller = controller,
-                onClose = { showMonitor = false },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .zIndex(1f),
-            )
+            monitorStateHolder.SaveableStateProvider("monitor-draft") {
+                MonitorScreen(
+                    controller = controller,
+                    onClose = { showMonitor = false },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(1f),
+                )
+            }
         }
     }
 }

@@ -5,8 +5,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
 
 class MonitorRulesTest {
     private val now = LocalDateTime.of(2026, 12, 17, 12, 10, 0)
@@ -119,12 +121,13 @@ class MonitorRulesTest {
     }
 
     @Test
-    fun intervalBoundsAreThirtyToSixHundredSeconds() {
+    fun intervalBoundsAreOneToSixHundredSeconds() {
+        assertNull(MonitorRules.validateConfig(config(interval = 1), now))
         assertNull(MonitorRules.validateConfig(config(interval = 30), now))
         assertNull(MonitorRules.validateConfig(config(interval = 600), now))
         assertEquals(
             MonitorValidationError.INTERVAL_OUT_OF_RANGE,
-            MonitorRules.validateConfig(config(interval = 29), now),
+            MonitorRules.validateConfig(config(interval = 0), now),
         )
         assertEquals(
             MonitorValidationError.INTERVAL_OUT_OF_RANGE,
@@ -215,5 +218,29 @@ class MonitorRulesTest {
         assertFalse(MonitorRules.intervalsOverlap(12 * 60, 18 * 60, 18 * 60, 20 * 60))
         assertFalse(MonitorRules.intervalsOverlap(12 * 60, 18 * 60, 9 * 60, 12 * 60))
         assertFalse(MonitorRules.intervalsOverlap(12 * 60, 18 * 60, 9 * 60, 11 * 60))
+    }
+
+    @Test
+    fun targetExpiryTriggersAtExactScheduledStartAndAfter() {
+        val today = LocalDate.of(2026, 12, 18)
+        val target = config(date = today, start = 14 * 60, end = 22 * 60)
+        assertFalse(MonitorRules.isTargetStartReached(target, LocalDateTime.of(2026, 12, 18, 13, 59, 59)))
+        assertTrue(MonitorRules.isTargetStartReached(target, LocalDateTime.of(2026, 12, 18, 14, 0, 0)))
+        assertTrue(MonitorRules.isTargetStartReached(target, LocalDateTime.of(2026, 12, 18, 14, 0, 1)))
+        assertFalse(MonitorRules.isTargetStartReached(target, LocalDateTime.of(2026, 12, 17, 14, 0, 0)))
+        assertTrue(MonitorRules.isTargetStartReached(target, LocalDateTime.of(2026, 12, 19, 14, 0, 0)))
+    }
+
+    @Test
+    fun targetStartEpochUsesLocalCalendarTime() {
+        val target = config(date = LocalDate.of(2026, 12, 18), start = 14 * 60, end = 22 * 60)
+        assertEquals(
+            Instant.parse("2026-12-18T06:00:00Z").toEpochMilli(),
+            MonitorRules.targetStartEpochMillis(target, ZoneId.of("Asia/Shanghai")),
+        )
+        assertEquals(
+            Instant.parse("2026-12-18T14:00:00Z").toEpochMilli(),
+            MonitorRules.targetStartEpochMillis(target, ZoneId.of("UTC")),
+        )
     }
 }

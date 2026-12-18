@@ -18,6 +18,7 @@ internal class MonitorController(
     private val clock: () -> LocalDateTime = { LocalDateTime.now() },
     private val timestamp: () -> Long = { System.currentTimeMillis() },
 ) {
+    private val appContext = context.applicationContext
     private val store = MonitorTaskStore(context)
     private val storedTask = store.load()
 
@@ -28,6 +29,7 @@ internal class MonitorController(
         private set
 
     init {
+        MonitorNotifications.ensureChannels(appContext)
         val normalized = task
         if (normalized != null && normalized != storedTask) {
             store.save(normalized)
@@ -50,9 +52,31 @@ internal class MonitorController(
         store.save(next)
     }
 
+    private fun expireTask(expectedTaskId: String? = null): Boolean {
+        val current = task ?: return false
+        if (current.state != MonitorTaskState.RUNNING) return false
+        if (expectedTaskId != null && current.id != expectedTaskId) return false
+        if (!MonitorRules.isTargetStartReached(current.config, clock())) return false
+        updateTask(
+            current.copy(
+                state = MonitorTaskState.STOPPED,
+                pauseReason = null,
+                stopReason = MonitorStopReason.TARGET_STARTED_OR_EXPIRED,
+            ),
+        )
+        MonitorNotifications.notifyTargetExpired(appContext, current.config)
+        return true
+    }
+
+    fun expireIfTargetStarted(): Boolean = expireTask()
+
     private suspend fun runCheck(expectedTaskId: String) {
         if (isChecking) return
         val snapshot = task?.takeIf { it.id == expectedTaskId } ?: return
+        if (MonitorRules.isTargetStartReached(snapshot.config, clock())) {
+            expireTask(expectedTaskId)
+            return
+        }
         isChecking = true
         val attemptAt = timestamp()
         try {
@@ -65,22 +89,52 @@ internal class MonitorController(
             }
             val latest = task
             if (latest != null && latest.id == expectedTaskId) {
+                if (
+                    latest.state == MonitorTaskState.RUNNING &&
+                    MonitorRules.isTargetStartReached(latest.config, clock())
+                ) {
+                    expireTask(expectedTaskId)
+                    return
+                }
+                val wasRunning = latest.state == MonitorTaskState.RUNNING
                 when (result) {
-                    is ProviderResult.Success -> updateTask(
-                        latest.copy(
-                            lastCheckedAtEpochMs = attemptAt,
-                            lastResult = result.value,
-                            lastError = null,
-                        ),
-                    )
+                    is ProviderResult.Success -> {
+                        val previous = latest.lastResult
+                        updateTask(
+                            latest.copy(
+                                lastCheckedAtEpochMs = attemptAt,
+                                lastResult = result.value,
+                                lastError = null,
+                            ),
+                        )
+                        if (
+                            wasRunning &&
+                            MonitorSchedule.shouldNotifyAvailability(previous, result.value)
+                        ) {
+                            MonitorNotifications.notifyAvailability(appContext, latest.config)
+                        }
+                    }
 
-                    is ProviderResult.Failure -> updateTask(
-                        latest.copy(
-                            lastCheckedAtEpochMs = attemptAt,
-                            lastResult = null,
-                            lastError = result.error,
-                        ),
-                    )
+                    is ProviderResult.Failure -> {
+                        if (result.error == MonitorError.AUTH_REQUIRED && wasRunning) {
+                            updateTask(
+                                latest.copy(
+                                    state = MonitorTaskState.PAUSED,
+                                    pauseReason = MonitorPauseReason.AUTH_EXPIRED,
+                                    lastCheckedAtEpochMs = attemptAt,
+                                    lastError = MonitorError.AUTH_REQUIRED,
+                                ),
+                            )
+                            MonitorNotifications.notifyAuthExpired(appContext)
+                        } else {
+                            updateTask(
+                                latest.copy(
+                                    lastCheckedAtEpochMs = attemptAt,
+                                    lastError = result.error,
+                                ),
+                            )
+                        }
+                    }
                 }
             }
         } finally {
@@ -100,6 +154,7 @@ internal class MonitorController(
             dataSource = MonitorDataSource.REAL,
             state = MonitorTaskState.RUNNING,
             pauseReason = null,
+            stopReason = null,
             lastCheckedAtEpochMs = null,
             lastResult = null,
             lastError = null,
@@ -122,6 +177,20 @@ internal class MonitorController(
         }
     }
 
+    fun pauseForRateLimit() {
+        val current = task ?: return
+        if (current.state == MonitorTaskState.RUNNING) {
+            updateTask(
+                current.copy(
+                    state = MonitorTaskState.PAUSED,
+                    pauseReason = MonitorPauseReason.RATE_LIMITED,
+                    stopReason = null,
+                ),
+            )
+            MonitorNotifications.notifyRateLimited(appContext)
+        }
+    }
+
     suspend fun resume(): MonitorValidationError? {
         if (isChecking) return null
         val current = task ?: return null
@@ -137,8 +206,8 @@ internal class MonitorController(
             current.copy(
                 state = MonitorTaskState.RUNNING,
                 pauseReason = null,
+                stopReason = null,
                 lastCheckedAtEpochMs = null,
-                lastResult = null,
                 lastError = null,
             ),
         )
@@ -147,13 +216,13 @@ internal class MonitorController(
     }
 
     fun stop() {
-        if (isChecking) return
         val current = task ?: return
         if (current.state != MonitorTaskState.STOPPED) {
             updateTask(
                 current.copy(
                     state = MonitorTaskState.STOPPED,
                     pauseReason = null,
+                    stopReason = null,
                 ),
             )
         }
@@ -168,5 +237,16 @@ internal class MonitorController(
     fun delete() {
         task = null
         store.clear()
+    }
+
+    companion object {
+        @Volatile
+        private var instance: MonitorController? = null
+
+        fun getInstance(context: Context): MonitorController {
+            return instance ?: synchronized(this) {
+                instance ?: MonitorController(context.applicationContext).also { instance = it }
+            }
+        }
     }
 }

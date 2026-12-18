@@ -1,6 +1,10 @@
 package dev.csyverse.seatassistant.ui.monitor
 
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +30,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -36,6 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -48,18 +54,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.csyverse.seatassistant.monitor.MonitorConfig
 import dev.csyverse.seatassistant.monitor.MonitorController
 import dev.csyverse.seatassistant.monitor.MonitorDataSource
 import dev.csyverse.seatassistant.monitor.MonitorError
 import dev.csyverse.seatassistant.monitor.MonitorMode
 import dev.csyverse.seatassistant.monitor.MonitorPauseReason
+import dev.csyverse.seatassistant.monitor.MonitorPermissions
 import dev.csyverse.seatassistant.monitor.MonitorResult
 import dev.csyverse.seatassistant.monitor.MonitorRules
+import dev.csyverse.seatassistant.monitor.MonitorService
+import dev.csyverse.seatassistant.monitor.MonitorStopReason
 import dev.csyverse.seatassistant.monitor.MonitorTask
 import dev.csyverse.seatassistant.monitor.MonitorTaskState
 import dev.csyverse.seatassistant.monitor.MonitorValidationError
@@ -75,6 +88,13 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+private val INTERVAL_PRESETS = listOf(1, 5, 10, 30, 60)
+
+private data class HighFrequencyPrompt(
+    val seconds: Int,
+    val custom: Boolean,
+)
 
 @Composable
 internal fun MonitorScreen(
@@ -118,18 +138,119 @@ internal fun MonitorScreen(
         mutableIntStateOf(initialConfig?.intervalSeconds ?: MonitorRules.DEFAULT_INTERVAL_SECONDS)
     }
     var customMode by rememberSaveable {
-        mutableStateOf(initialConfig?.intervalSeconds?.let { it != 30 && it != 60 } ?: false)
+        mutableStateOf(initialConfig?.intervalSeconds?.let { it !in INTERVAL_PRESETS } ?: false)
     }
     var customIntervalText by rememberSaveable {
         mutableStateOf(
             initialConfig?.intervalSeconds
-                ?.takeIf { it != 30 && it != 60 }
+                ?.takeIf { it !in INTERVAL_PRESETS }
                 ?.toString()
                 .orEmpty(),
         )
     }
     var notice by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
+    var highFrequencyPrompt by remember { mutableStateOf<HighFrequencyPrompt?>(null) }
+
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var notificationsAllowed by remember {
+        mutableStateOf(MonitorPermissions.hasNotificationPermission(context))
+    }
+    var batteryExempt by remember {
+        mutableStateOf(MonitorPermissions.isIgnoringBatteryOptimizations(context))
+    }
+    var showBatteryDialog by remember { mutableStateOf(false) }
+    var pendingStart by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    fun refreshPermissionStates() {
+        notificationsAllowed = MonitorPermissions.hasNotificationPermission(context)
+        batteryExempt = MonitorPermissions.isIgnoringBatteryOptimizations(context)
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refreshPermissionStates()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        refreshPermissionStates()
+        if (granted && MonitorPermissions.hasNotificationPermission(context)) {
+            notificationsAllowed = true
+            if (MonitorPermissions.isIgnoringBatteryOptimizations(context)) {
+                val action = pendingStart
+                pendingStart = null
+                action?.invoke()
+            } else {
+                showBatteryDialog = true
+            }
+        } else {
+            pendingStart = null
+            notice = "未授予通知权限，无法启动后台监控。"
+        }
+    }
+
+    fun startWithPermissions(action: () -> Unit) {
+        refreshPermissionStates()
+        pendingStart = action
+        when {
+            !MonitorPermissions.hasNotificationPermission(context) -> {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    pendingStart = null
+                    notice = "系统通知已关闭，请在系统设置中允许通知后重试。"
+                }
+            }
+
+            !MonitorPermissions.isIgnoringBatteryOptimizations(context) -> {
+                showBatteryDialog = true
+            }
+
+            else -> {
+                pendingStart = null
+                action()
+            }
+        }
+    }
+
+    fun launchMonitoring(
+        prefix: String,
+        action: suspend () -> MonitorValidationError?,
+    ) {
+        startWithPermissions {
+            scope.launch {
+                saving = true
+                try {
+                    val error = action()
+                    if (error != null) {
+                        notice = validationMessage(error)
+                        return@launch
+                    }
+                    val running = controller.task?.state == MonitorTaskState.RUNNING
+                    val serviceStarted = running && MonitorService.start(context)
+                    if (running && !serviceStarted) {
+                        controller.pause()
+                        notice = "无法启动后台监控服务，请检查系统通知/后台权限后重试。"
+                    } else {
+                        val base = outcomeNotice(prefix, controller.task)
+                        notice = if (!MonitorPermissions.isIgnoringBatteryOptimizations(context)) {
+                            "$base；未允许后台高耗电，锁屏后可能被延迟或终止"
+                        } else {
+                            base
+                        }
+                    }
+                } finally {
+                    saving = false
+                }
+            }
+        }
+    }
 
     // Real, read-only catalog loading. No mock data is shown as if it were real.
     var venues by remember { mutableStateOf<List<VenueOption>>(emptyList()) }
@@ -377,9 +498,32 @@ internal fun MonitorScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = "Batch C 真实只读查询：仅 GET 学校座位接口，不发送 Cookie/Token、不提交预约、不发送通知、不进行后台轮询。",
+                    text = "Batch D：运行中的任务使用前台服务按间隔只读查询并发送本地通知；不提交预约、不导出 Cookie/Token。未授权通知或未加入电池白名单时，后台运行可能受限。",
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(12.dp),
+                )
+            }
+
+            if (!notificationsAllowed) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "通知权限未开启：无法启动后台监控和可预约提醒。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            } else if (task?.state == MonitorTaskState.RUNNING && !batteryExempt) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "未允许后台高耗电：锁屏后查询可能被系统延迟或终止。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            } else if (task?.state == MonitorTaskState.RUNNING) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "提示：若锁屏后查询中断，请在系统电池设置中允许 SeatAssistant 后台高耗电；vivo 等机型如开启睡眠模式，请同时将本应用加入允许列表。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
@@ -391,21 +535,20 @@ internal fun MonitorScreen(
                     legacyMock = legacyMockTask,
                     onPause = {
                         controller.pause()
-                        notice = "任务已暂停"
+                        MonitorService.stop(context)
+                        notice = "任务已暂停，后台监控已停止"
                     },
                     onResume = {
-                        scope.launch {
-                            val error = controller.resume()
-                            notice = error?.let(::validationMessage)
-                                ?: outcomeNotice("任务已启动或继续", controller.task)
-                        }
+                        launchMonitoring("任务已启动或继续") { controller.resume() }
                     },
                     onStop = {
                         controller.stop()
-                        notice = "任务已停止"
+                        MonitorService.stop(context)
+                        notice = "任务已停止，后台监控已停止"
                     },
                     onDelete = {
                         controller.delete()
+                        MonitorService.stop(context)
                         notice = "任务已删除，可修改配置后重新保存"
                     },
                     onRefresh = {
@@ -442,7 +585,7 @@ internal fun MonitorScreen(
             if (locked) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "任务状态为运行中；暂停或停止后可修改配置。当前仅执行启动/继续/手动重查的一次查询。",
+                    text = "任务状态为运行中；后台前台服务正在按设定间隔查询。暂停或停止后可修改配置。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -592,26 +735,22 @@ internal fun MonitorScreen(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FilterChip(
-                    selected = !customMode && intervalSeconds == 30,
-                    onClick = {
-                        customMode = false
-                        intervalSeconds = 30
-                        notice = null
-                    },
-                    enabled = !locked,
-                    label = { Text("30 秒") },
-                )
-                FilterChip(
-                    selected = !customMode && intervalSeconds == 60,
-                    onClick = {
-                        customMode = false
-                        intervalSeconds = 60
-                        notice = null
-                    },
-                    enabled = !locked,
-                    label = { Text("60 秒") },
-                )
+                INTERVAL_PRESETS.forEach { preset ->
+                    FilterChip(
+                        selected = !customMode && intervalSeconds == preset,
+                        onClick = {
+                            if (preset < 5) {
+                                highFrequencyPrompt = HighFrequencyPrompt(preset, custom = false)
+                            } else {
+                                customMode = false
+                                intervalSeconds = preset
+                                notice = null
+                            }
+                        },
+                        enabled = !locked,
+                        label = { Text("$preset 秒") },
+                    )
+                }
                 FilterChip(
                     selected = customMode,
                     onClick = {
@@ -627,8 +766,13 @@ internal fun MonitorScreen(
                 OutlinedTextField(
                     value = customIntervalText,
                     onValueChange = { value ->
-                        customIntervalText = value.filter(Char::isDigit).take(4)
-                        intervalSeconds = customIntervalText.toIntOrNull() ?: 0
+                        val filtered = value.filter(Char::isDigit).take(4)
+                        customIntervalText = filtered
+                        val parsed = filtered.toIntOrNull()
+                        intervalSeconds = parsed ?: 0
+                        if (parsed != null && parsed in 1..4) {
+                            highFrequencyPrompt = HighFrequencyPrompt(parsed, custom = true)
+                        }
                         notice = null
                     },
                     enabled = !locked,
@@ -637,11 +781,27 @@ internal fun MonitorScreen(
                     suffix = { Text("秒") },
                     isError = !intervalValid,
                     supportingText = {
-                        Text("请输入 30–600 的整数秒（最长 10 分钟）")
+                        Text("请输入 1–600 的整数秒（最长 10 分钟）")
                     },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
+
+            if (intervalValid && effectiveInterval in 1..4) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "高频查询警告：每 $effectiveInterval 秒查询一次会明显增加耗电、发热和流量，并可能触发学校限流。建议仅在目标时段临近时短时使用。",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    )
+                }
             }
 
             if (validationMessage != null && !locked && !catalogLoading && catalogError == null) {
@@ -659,12 +819,8 @@ internal fun MonitorScreen(
                     val config = candidateConfig ?: return@Button
                     val freshNow = LocalDateTime.now()
                     nowState.value = freshNow
-                    scope.launch {
-                        saving = true
-                        val error = controller.saveAndStart(config)
-                        saving = false
-                        notice = error?.let(::validationMessage)
-                            ?: outcomeNotice("任务已保存并启动", controller.task)
+                    launchMonitoring("任务已保存并启动") {
+                        controller.saveAndStart(config)
                     }
                 },
                 enabled = canSubmit,
@@ -681,6 +837,104 @@ internal fun MonitorScreen(
             }
             Spacer(modifier = Modifier.height(20.dp))
         }
+    }
+
+    val pendingHighFrequency = highFrequencyPrompt
+    if (pendingHighFrequency != null) {
+        AlertDialog(
+            onDismissRequest = {
+                if (pendingHighFrequency.custom) {
+                    customMode = false
+                    intervalSeconds = MonitorRules.DEFAULT_INTERVAL_SECONDS
+                    customIntervalText = ""
+                }
+                highFrequencyPrompt = null
+            },
+            title = { Text("高频查询警告") },
+            text = {
+                Text(
+                    "每 ${pendingHighFrequency.seconds} 秒查询一次会明显增加手机耗电、发热和网络流量，并可能触发学校服务器的频率限制。\n\n建议仅在目标时段临近时短时间使用。是否仍使用该间隔？",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (!pendingHighFrequency.custom) {
+                            customMode = false
+                            intervalSeconds = pendingHighFrequency.seconds
+                        }
+                        notice = null
+                        highFrequencyPrompt = null
+                    },
+                ) {
+                    Text("仍然使用 ${pendingHighFrequency.seconds} 秒")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        if (pendingHighFrequency.custom) {
+                            customMode = false
+                            intervalSeconds = MonitorRules.DEFAULT_INTERVAL_SECONDS
+                            customIntervalText = ""
+                        }
+                        highFrequencyPrompt = null
+                    },
+                ) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+
+    if (showBatteryDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showBatteryDialog = false
+                pendingStart = null
+            },
+            title = { Text("允许后台运行") },
+            text = {
+                Text(
+                    "为了保证锁屏后仍能按间隔查询，请在系统设置中允许 SeatAssistant 后台高耗电/不受电池优化限制。\n\nvivo 等机型请同时在“设置 > 电池 > 后台耗电管理（后台高耗电）”中允许本应用；如开启了睡眠模式，请将 SeatAssistant 加入允许列表。\n\n如果暂时不允许，也可以仍然启动，但系统可能在锁屏后延迟或停止查询。",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showBatteryDialog = false
+                        pendingStart = null
+                        notice = "请在系统设置中允许后台高耗电，返回后再次点击启动。"
+                        MonitorPermissions.openBatteryOptimizationSettings(context)
+                    },
+                ) {
+                    Text("去设置")
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        onClick = {
+                            showBatteryDialog = false
+                            pendingStart = null
+                        },
+                    ) {
+                        Text("取消")
+                    }
+                    TextButton(
+                        onClick = {
+                            showBatteryDialog = false
+                            val action = pendingStart
+                            pendingStart = null
+                            notice = "已选择继续启动；未允许后台高耗电时，锁屏后可能被系统延迟或终止。"
+                            action?.invoke()
+                        },
+                    ) {
+                        Text("仍然启动")
+                    }
+                }
+            },
+        )
     }
 }
 
@@ -1056,17 +1310,22 @@ private fun clockText(epochMillis: Long): String =
         .format(Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()))
 
 private fun taskStatusText(task: MonitorTask): String = when (task.state) {
-    MonitorTaskState.RUNNING -> "运行中"
+    MonitorTaskState.RUNNING -> "运行中（后台服务）"
     MonitorTaskState.PAUSED -> when (task.pauseReason) {
         MonitorPauseReason.APP_RESTARTED -> "已暂停（应用重新打开）"
+        MonitorPauseReason.AUTH_EXPIRED -> "已暂停（登录失效）"
+        MonitorPauseReason.RATE_LIMITED -> "已暂停（请求过于频繁）"
         else -> "已暂停"
     }
 
-    MonitorTaskState.STOPPED -> "已停止"
+    MonitorTaskState.STOPPED -> when (task.stopReason) {
+        MonitorStopReason.TARGET_STARTED_OR_EXPIRED -> "已停止（目标时段已开始或过期）"
+        else -> "已停止"
+    }
 }
 
 private fun modeText(mode: MonitorMode): String = when (mode) {
-    MonitorMode.NOTIFY_ONLY -> "可用时通知（暂未接入通知）"
+    MonitorMode.NOTIFY_ONLY -> "可用时通知（已接入系统通知）"
 }
 
 private fun resultText(result: MonitorResult): String = when (result) {
@@ -1103,6 +1362,6 @@ private fun validationMessage(error: MonitorValidationError?): String? = when (e
     MonitorValidationError.NOT_ALIGNED -> "时间必须按 30 分钟粒度选择。"
     MonitorValidationError.END_NOT_AFTER_START -> "结束时间必须晚于开始时间。"
     MonitorValidationError.START_IN_PAST -> "该时间段的开始时间已经过去，请选择更晚的时段。"
-    MonitorValidationError.INTERVAL_OUT_OF_RANGE -> "查询间隔必须是 30–600 秒之间的整数。"
+    MonitorValidationError.INTERVAL_OUT_OF_RANGE -> "查询间隔必须是 1–600 秒之间的整数。"
     MonitorValidationError.LEGACY_MOCK_TASK -> "这是 Batch B 的本地模拟任务，请删除后使用真实数据重新创建。"
 }
