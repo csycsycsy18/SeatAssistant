@@ -13,6 +13,7 @@ internal enum class MonitorValidationError {
     END_NOT_AFTER_START,
     START_IN_PAST,
     INTERVAL_OUT_OF_RANGE,
+    LEGACY_MOCK_TASK,
 }
 
 internal data class TimeAdjustment(
@@ -130,4 +131,12 @@ internal object MonitorRules {
 
     fun formatMinutes(minutes: Int): String =
         String.format(Locale.ROOT, "%02d:%02d", minutes / 60, minutes % 60)
+
+    /** Left-closed/right-open overlap model for R01–R03; boundary-touching ranges do not overlap. */
+    fun intervalsOverlap(
+        firstStart: Int,
+        firstEnd: Int,
+        secondStart: Int,
+        secondEnd: Int,
+    ): Boolean = firstStart < secondEnd && secondStart < firstEnd
 }

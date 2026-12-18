@@ -207,4 +207,13 @@ class MonitorRulesTest {
         assertEquals(MonitorResult.UNKNOWN, MockMonitorData.check(seatId = 1002, regionId = 102))
         assertEquals(MonitorResult.UNKNOWN, MockMonitorData.check(seatId = 9999, regionId = 101))
     }
+
+    @Test
+    fun intervalOverlapMatchesLeftClosedRightOpenRules() {
+        assertTrue(MonitorRules.intervalsOverlap(12 * 60, 18 * 60, 17 * 60, 19 * 60))
+        assertTrue(MonitorRules.intervalsOverlap(12 * 60, 18 * 60, 13 * 60, 15 * 60))
+        assertFalse(MonitorRules.intervalsOverlap(12 * 60, 18 * 60, 18 * 60, 20 * 60))
+        assertFalse(MonitorRules.intervalsOverlap(12 * 60, 18 * 60, 9 * 60, 12 * 60))
+        assertFalse(MonitorRules.intervalsOverlap(12 * 60, 18 * 60, 9 * 60, 11 * 60))
+    }
 }

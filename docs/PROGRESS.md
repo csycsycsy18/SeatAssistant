@@ -1,13 +1,13 @@
 # 开发进度
 
-更新时间：2026-12-17。当前分支 `main`；P0 `p0-approved`、Batch A `batch-a-approved`、Batch B `batch-b-approved` 均已验收。下一阶段 Batch C 待实施；用户本轮仅询问，不开始 C。
+更新时间：2026-12-18。当前分支 `main`；P0 `p0-approved`、Batch A `batch-a-approved`、Batch B `batch-b-approved`、Batch C `batch-c-approved` 均已验收。用户已批准开始 Batch D。
 
 | 阶段 | 状态 | 验收 |
 |---|---|---|
 | P0 | 已验收（`p0-approved`） | 工程基线、文档与本地构建；用户已确认完成 |
 | A | 已验收（`batch-a-approved`） | 用户真机确认当前界面满意、各项功能正常；CAS 回跳、座位图、整页 80% 缩放、登录与正常操作均通过 |
 | B | 已验收（`batch-b-approved`） | 用户确认通过；悬浮入口、原生配置、日期/时段校验、单任务启停/暂停/继续/删除、本地模拟与持久化通过 |
-| C | 待实施 | 108 座位统计规律、时间边界、未知状态、异常响应测试；许可约束 |
+| C | 已验收（`batch-c-approved`） | 用户确认通过；真实目录与只读查询、严格解析、108 样本/时间边界/未知状态/异常响应测试、页面结果对照 |
 | D | 待实施 | 前后台/锁屏、通知、断网、失效、停止，遵守平台限制 |
 | E | 暂缓 | 学校许可及真实正常提交机制均确认 |
 | F | 待实施 | 真机验收、可复现构建、源码/APK/说明 |
@@ -18,6 +18,7 @@
 - 下一批次 Batch B：原生监控配置、任务列表/控制与本地模拟数据，不接真实查询接口、不发系统通知、不提交预约。
 - 2026-12-17：用户确认 Batch B 已验收。Batch B 稳定版本已提交并创建 `batch-b-approved`；验收 APK 为 11,866,586 字节，SHA-256 `13FC1301DD285912D8B49F06461A618343D356D23C6B8169C9DBE0F5D621084D`。
 - Batch C 待实施：真实只读查询与准确性校验；按用户要求当前不进入开发。
+- 2026-12-18：用户确认 Batch C 已验收并批准进入 Batch D。Batch C 稳定版本已提交并创建 `batch-c-approved`；验收 APK 为 12,006,050 字节，SHA-256 `851A75F4FC96E2E8623558910C7E0F69F9AB3D66E943DB885DA1DA9679AC7015`。
 
 ## P0 基线（已验收）
 - 工作区：`C:\Users\26979\Projects\SeatAssistant`；`main` 基线 `b67c950 chore: establish P0 project baseline`，含标签 `p0-approved`。Batch A 开始前工作树干净。
@@ -213,6 +214,48 @@
 5. 保存并启动，核对任务摘要和可选座位的模拟结果；测试暂停、继续、重新模拟、停止、删除。Bookable/占用分别选 W-Z5090（可预约）和 W-Z5089（模拟占用）对照。
 6. 运行中从最近任务/强行停止终止应用后重开，确认任务为“已暂停（应用重新打开）”并能手动继续；返回网页确认页面与登录保持。若出现界面裁切、按钮难点、文字不清晰或状态不符，请反馈截图/步骤（不要包含账号密码、Cookie 或 Token）。
 7. 验收通过后再提交 Batch B 稳定版本并创建标签；当前改动未提交，回退点为 `batch-a-approved`。
+
+## Batch C 实施记录：真实只读数据、严格解析与准确性核对（2026-12-18，已验收 `batch-c-approved`）
+
+### 实际改动
+- 新增 `monitor/SimpleJson.kt`、`RemoteSeatParser.kt`、`SeatDataRepository.kt`：纯 Kotlin JSON 解析与 HTTPS GET 只读数据源，不新增 Gradle/第三方依赖。
+- 修改 `MonitorModels.kt`、`MonitorRules.kt`、`MonitorTaskStore.kt`、`MonitorController.kt`：真实目录模型、错误分类、`lastError`、`dataSource(LEGACY_MOCK/REAL)`、异步只读检查；保存/启动/继续/重查每次只发一次串行 GET。
+- 修改 `MonitorScreen.kt`：真实场馆/区域/座位异步加载、失败重试、座位号搜索、查询中状态、真实结果/错误提示、旧版模拟任务不兼容提示与删除入口。
+- 修改 `MockMonitorData.kt` 仅保留测试用途；真实 UI 不再用 Mock 冒充真实数据。新增 `MonitorRules.intervalsOverlap` 区间测试与 `RemoteSeatParserTest` 6 项。
+- 最终 `git diff` 不包含 Gradle、依赖、Manifest 权限、版本号修改；未接通知/后台服务/POST。
+
+### 本地验证
+- 命令：`.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug --console=plain --offline`，最终 `BUILD SUCCESSFUL in 2s`。
+- 单元测试 6 个套件共 **35 项**全部通过，0 失败/错误/跳过：BrowserError 4、PageZoom 2、WebNavigationPolicy 8、模板 1、MonitorRules 14、RemoteSeatParser 6。
+- 新增解析/规则测试包含：场馆与区域解析、API 401/403/429/500/非法 JSON/缺 data/seats 映射、仅保留白名单字段且忽略 current_user_id/current_reservation_id、`status1+available=true` 可预约、`available=false`/`status0`/`status2/3` 不可预约、缺字段/类型2/座位号变化/区域变化为 UNKNOWN、**108 座位历史统计分布**（13/7/66/22；79 true/29 false；可选中13）、`[start,end)` 重叠/边界相接规则、HTTP 状态映射。
+- `.\gradlew.bat :app:lintDebug --console=plain --offline`：成功，0 errors、13 warnings，无新增代码告警。
+- 最终 APK：`C:\Users\26979\Projects\SeatAssistant\app\build\outputs\apk\debug\app-debug.apk`，12,006,050 字节，2026-12-18 13:25:25，SHA-256 `851A75F4FC96E2E8623558910C7E0F69F9AB3D66E943DB885DA1DA9679AC7015`。真机 `adb install -r` 成功，设备回拉哈希与本地一致。
+
+### 真机验证（V2426A / Android 17）
+- 旧版本兼容：安装 C 后仍保留用户 Batch B 的模拟任务（文峰 5F/5FA W-Z5090，30 秒）。界面明确提示“这是 Batch B 的本地模拟任务，与 Batch C 真实数据不兼容。请删除旧任务后重新选择真实座位。”且仅提供“删除旧版模拟任务”，不会将其当真实任务运行。测试前已备份原 `seat_monitor_local.xml`，测试后按原字节大小恢复，最终设备保留用户原任务数据。
+- 真实目录：删除旧任务后，监控页加载真实“文峰图书馆/老图书馆”，区域包含 2F/2FA…5F/5FA…6F/6FD 等；选 5FA 显示 **108 个真实座位**，选 2FA 显示 136 个；座位搜索框输入 `W-Z5090` 后下拉仅匹配该座位。加载过程及搜索均正常。
+- 真实查询对照（目标：文峰 5F/5FA，2026-12-19 21:30–22:00）：
+  - `W-Z5090`（接口 status=2、is_available=false）：软件显示“不可预约（已被占用或当前不可选）”；原站页面该座位 class=occupied，点击不可预约。
+  - 改为 `W-Z5093`（接口 status=1、is_available=true、type=1）：软件显示“可预约（当前可选中）”；原站页面该座位 class=available，点击弹窗按钮“确认预约”可点。
+  - 原站页面额外核对 `W-Z5106`（status=2、is_available=true）：页面 class=occupied，详情按钮“不可选择”且禁用；纯函数测试判定 UNAVAILABLE，未错误放宽为可预约。
+  - `W-Z5103`（status=1、is_available=false）：页面 class=occupied；判定 UNAVAILABLE。
+  - 以上页面核对仅通过 CDP 定位标记、点击查看弹窗并关闭，**从未点击确认预约，无 POST，无任何真实预约改动**。
+- 断网错误与恢复：真机开启飞行模式后点击“重新查询一次”，4 秒内显示“上次查询 … 失败：网络连接失败，请检查校园网”；关闭飞行模式后再次重查恢复“可预约（当前可选中）”。飞行模式已恢复关闭。
+- 最终安装包已恢复用户原任务数据并回到 WebView 首页前台；原始共享偏好文件未被覆盖为测试任务。用户进入监控时需先点“删除旧版模拟任务”，即可使用真实查询。
+
+### 当前限制与待验收
+- 公共只读 GET 不要求登录 Cookie/Token，因此本阶段无需读取 WebView 凭证；401/403 的 AUTH_REQUIRED 提示已实现与映射测试，但未在真实设备制造登录过期。真实自动提交所需的登录会话兼容性留到 E 验证。
+- 类型2长期专属座位的个人资格未知，统一保守返回 UNKNOWN；普通 seats 的 `status` 2/3 即使 `isAvailable=true` 也不可选中，遵守原站页面实际行为。
+- C 仍只在“保存并启动/继续监控/重新查询一次”时执行一次查询，不周期轮询、不发通知、不后台运行；D 再实现前台服务与间隔调度。
+- 实时席位数据随时变化，验收时软件结果与该时刻原站页面核对即可；不同时间点结果不同属正常。
+
+### 真机验收步骤
+1. 打开应用并保持 WebView 正常；进入监控，确认旧版 Batch B 模拟任务被提示不兼容。点击“删除旧版模拟任务”。
+2. 确认加载真实场馆、区域；切换到文峰图书馆 5F/5FA 应显示 108 个真实座位；可搜索座位号。
+3. 选择明天/某有效完整时段和真实座位，点击“保存并启动”，确认显示真实查询结果（不再出现“模拟”字样）；同时打开原站同区域/日期/时段座位页对照目标座位是否可选，或使用另一个明显可预约/占用的座位对照。
+4. 暂停/继续/重新查询/停止/删除，检查加载中与错误提示不误报；测试断网时“网络连接失败”及恢复后重查。
+5. 如需保留真实任务，运行中强行停止再开，应转为“已暂停（应用重新打开）”；返回网页确认界面与会话仍正常。
+6. 验收通过后再提交 Batch C 并创建标签；当前改动未提交，回退点 `batch-b-approved`。不要点击原站“确认预约”做测试，除非你本人真实需要预约。
 
 ## 后续记录规范
 每批记录变更、实际测试证据、待办和验收。单主工作树；有 Git 则先检查状态，验收后可由用户选择打 tag。未经同意不提交、不重置、不覆盖未提交工作。

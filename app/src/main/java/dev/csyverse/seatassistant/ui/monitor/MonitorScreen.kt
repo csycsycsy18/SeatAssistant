@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -24,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -40,6 +42,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,9 +52,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import dev.csyverse.seatassistant.monitor.MockMonitorData
 import dev.csyverse.seatassistant.monitor.MonitorConfig
 import dev.csyverse.seatassistant.monitor.MonitorController
+import dev.csyverse.seatassistant.monitor.MonitorDataSource
+import dev.csyverse.seatassistant.monitor.MonitorError
 import dev.csyverse.seatassistant.monitor.MonitorMode
 import dev.csyverse.seatassistant.monitor.MonitorPauseReason
 import dev.csyverse.seatassistant.monitor.MonitorResult
@@ -59,7 +63,12 @@ import dev.csyverse.seatassistant.monitor.MonitorRules
 import dev.csyverse.seatassistant.monitor.MonitorTask
 import dev.csyverse.seatassistant.monitor.MonitorTaskState
 import dev.csyverse.seatassistant.monitor.MonitorValidationError
+import dev.csyverse.seatassistant.monitor.ProviderResult
+import dev.csyverse.seatassistant.monitor.RegionOption
+import dev.csyverse.seatassistant.monitor.SeatOption
+import dev.csyverse.seatassistant.monitor.VenueOption
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -76,7 +85,9 @@ internal fun MonitorScreen(
     BackHandler(onBack = onClose)
 
     val task = controller.task
+    val checking = controller.isChecking
     val initialConfig = remember { controller.task?.config }
+    val scope = rememberCoroutineScope()
 
     val nowState = remember { mutableStateOf(LocalDateTime.now()) }
     val now = nowState.value
@@ -88,18 +99,10 @@ internal fun MonitorScreen(
     }
 
     val today = now.toLocalDate()
-    var venueId by rememberSaveable {
-        mutableIntStateOf(initialConfig?.venueId ?: MockMonitorData.venues.first().id)
-    }
-    var regionId by rememberSaveable {
-        mutableIntStateOf(
-            initialConfig?.regionId
-                ?: MockMonitorData.regionsForVenue(
-                    initialConfig?.venueId ?: MockMonitorData.venues.first().id,
-                ).first().id,
-        )
-    }
+    var venueId by rememberSaveable { mutableIntStateOf(initialConfig?.venueId ?: 0) }
+    var regionId by rememberSaveable { mutableIntStateOf(initialConfig?.regionId ?: 0) }
     var seatId by rememberSaveable { mutableIntStateOf(initialConfig?.seatId ?: -1) }
+    var seatQuery by rememberSaveable { mutableStateOf("") }
     var dateEpochDay by rememberSaveable {
         mutableLongStateOf(
             (initialConfig?.date ?: today.plusDays(1)).toEpochDay(),
@@ -126,8 +129,74 @@ internal fun MonitorScreen(
         )
     }
     var notice by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
 
-    val locked = task?.state == MonitorTaskState.RUNNING
+    // Real, read-only catalog loading. No mock data is shown as if it were real.
+    var venues by remember { mutableStateOf<List<VenueOption>>(emptyList()) }
+    var venuesLoading by remember { mutableStateOf(true) }
+    var venuesError by remember { mutableStateOf<MonitorError?>(null) }
+    var venuesReloadKey by remember { mutableIntStateOf(0) }
+    LaunchedEffect(venuesReloadKey) {
+        venuesLoading = true
+        venuesError = null
+        when (val result = controller.repository.loadVenues()) {
+            is ProviderResult.Success -> {
+                venues = result.value
+                if (venues.isEmpty()) venuesError = MonitorError.INVALID_RESPONSE
+                venuesLoading = false
+            }
+
+            is ProviderResult.Failure -> {
+                venues = emptyList()
+                venuesError = result.error
+                venuesLoading = false
+            }
+        }
+    }
+    LaunchedEffect(venues) {
+        if (venues.isNotEmpty() && venues.none { it.id == venueId }) {
+            venueId = venues.first().id
+            regionId = 0
+            seatId = -1
+            seatQuery = ""
+        }
+    }
+
+    var regions by remember { mutableStateOf<List<RegionOption>>(emptyList()) }
+    var regionsLoading by remember { mutableStateOf(false) }
+    var regionsError by remember { mutableStateOf<MonitorError?>(null) }
+    var regionsReloadKey by remember { mutableIntStateOf(0) }
+    LaunchedEffect(venueId, venues, regionsReloadKey) {
+        if (venueId <= 0 || venues.none { it.id == venueId }) {
+            regions = emptyList()
+            regionsLoading = false
+            regionsError = null
+            return@LaunchedEffect
+        }
+        regionsLoading = true
+        regionsError = null
+        regions = emptyList()
+        when (val result = controller.repository.loadRegions(venueId)) {
+            is ProviderResult.Success -> {
+                regions = result.value
+                if (regions.isEmpty()) regionsError = MonitorError.INVALID_RESPONSE
+                regionsLoading = false
+            }
+
+            is ProviderResult.Failure -> {
+                regionsError = result.error
+                regionsLoading = false
+            }
+        }
+    }
+    LaunchedEffect(regions, venueId) {
+        if (regions.isNotEmpty() && regions.none { it.id == regionId }) {
+            regionId = regions.first().id
+            seatId = -1
+            seatQuery = ""
+        }
+    }
+
     val selectedDate = LocalDate.ofEpochDay(dateEpochDay)
 
     fun selectDate(target: LocalDate) {
@@ -158,6 +227,7 @@ internal fun MonitorScreen(
         }
     }
 
+    val locked = task?.state == MonitorTaskState.RUNNING
     LaunchedEffect(now, locked) {
         if (locked) return@LaunchedEffect
         var target = selectedDate
@@ -183,14 +253,53 @@ internal fun MonitorScreen(
         }
     }
 
-    val venueOptions = MockMonitorData.venues
-    val selectedVenue = MockMonitorData.venue(venueId) ?: venueOptions.first()
-    val regionOptions = MockMonitorData.regionsForVenue(selectedVenue.id)
-    val selectedRegion = MockMonitorData.region(regionId)
-        ?.takeIf { it.venueId == selectedVenue.id }
-        ?: regionOptions.first()
-    val seatOptions = MockMonitorData.seatsForRegion(selectedRegion.id)
-    val selectedSeat = seatOptions.firstOrNull { it.id == seatId }
+    var seats by remember { mutableStateOf<List<SeatOption>>(emptyList()) }
+    var seatsLoading by remember { mutableStateOf(false) }
+    var seatsError by remember { mutableStateOf<MonitorError?>(null) }
+    var seatsReloadKey by remember { mutableIntStateOf(0) }
+    LaunchedEffect(regionId, dateEpochDay, startMinutes, endMinutes, seatsReloadKey) {
+        if (
+            regionId <= 0 ||
+            !isDateTimeFetchable(selectedDate, startMinutes, endMinutes, LocalDateTime.now())
+        ) {
+            seats = emptyList()
+            seatsLoading = false
+            seatsError = null
+            return@LaunchedEffect
+        }
+        seatsLoading = true
+        seatsError = null
+        seats = emptyList()
+        when (
+            val result = controller.repository.loadSeats(
+                regionId = regionId,
+                date = selectedDate,
+                startMinutes = startMinutes,
+                endMinutes = endMinutes,
+            )
+        ) {
+            is ProviderResult.Success -> {
+                seats = result.value
+                if (seats.isEmpty()) seatsError = MonitorError.INVALID_RESPONSE
+                seatsLoading = false
+            }
+
+            is ProviderResult.Failure -> {
+                seatsError = result.error
+                seatsLoading = false
+            }
+        }
+    }
+
+    val selectedVenue = venues.firstOrNull { it.id == venueId }
+    val selectedRegion = regions.firstOrNull { it.id == regionId && it.venueId == venueId }
+    val selectedSeat = seats.firstOrNull { it.id == seatId }
+    val filteredSeats = if (seatQuery.isBlank()) {
+        seats
+    } else {
+        val query = seatQuery.trim()
+        seats.filter { it.seatNumber.contains(query, ignoreCase = true) }
+    }
 
     val startOptions = MonitorRules.availableStartMinutes(selectedDate, now)
     val endOptions = MonitorRules.availableEndMinutes(startMinutes)
@@ -201,7 +310,9 @@ internal fun MonitorScreen(
         intervalSeconds in MonitorRules.MIN_INTERVAL_SECONDS..MonitorRules.MAX_INTERVAL_SECONDS
     }
     val effectiveInterval = if (customMode) (customInterval ?: 0) else intervalSeconds
-    val candidateConfig = if (selectedSeat != null) {
+    val catalogLoading = venuesLoading || regionsLoading || seatsLoading
+    val catalogError = venuesError ?: regionsError ?: seatsError
+    val candidateConfig = if (selectedVenue != null && selectedRegion != null && selectedSeat != null) {
         MonitorConfig(
             venueId = selectedVenue.id,
             venueName = selectedVenue.name,
@@ -218,12 +329,18 @@ internal fun MonitorScreen(
         null
     }
     val validationError = when {
+        catalogLoading || catalogError != null -> null
+        selectedVenue == null || selectedRegion == null -> MonitorValidationError.INVALID_TARGET
         selectedSeat == null -> MonitorValidationError.SEAT_REQUIRED
         !intervalValid -> MonitorValidationError.INTERVAL_OUT_OF_RANGE
         candidateConfig != null -> MonitorRules.validateConfig(candidateConfig, now)
         else -> MonitorValidationError.INVALID_TARGET
     }
     val validationMessage = validationMessage(validationError)
+    val busy = checking || saving
+    val legacyMockTask = task?.dataSource == MonitorDataSource.LEGACY_MOCK
+    val canSubmit = !locked && !busy && !catalogLoading && catalogError == null &&
+        !legacyMockTask && validationError == null && candidateConfig != null
 
     Surface(
         modifier = modifier.fillMaxSize(),
@@ -260,7 +377,7 @@ internal fun MonitorScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = "当前为 Batch B 本地模拟：不请求学校接口、不发送系统通知、不运行后台服务。查询间隔会保存，供后续后台批次使用。",
+                    text = "Batch C 真实只读查询：仅 GET 学校座位接口，不发送 Cookie/Token、不提交预约、不发送通知、不进行后台轮询。",
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(12.dp),
                 )
@@ -270,13 +387,18 @@ internal fun MonitorScreen(
                 Spacer(modifier = Modifier.height(12.dp))
                 TaskCard(
                     task = task,
+                    busy = busy,
+                    legacyMock = legacyMockTask,
                     onPause = {
                         controller.pause()
                         notice = "任务已暂停"
                     },
                     onResume = {
-                        val error = controller.resume()
-                        notice = error?.let(::validationMessage) ?: "任务已启动或继续（本地模拟）"
+                        scope.launch {
+                            val error = controller.resume()
+                            notice = error?.let(::validationMessage)
+                                ?: outcomeNotice("任务已启动或继续", controller.task)
+                        }
                     },
                     onStop = {
                         controller.stop()
@@ -286,9 +408,11 @@ internal fun MonitorScreen(
                         controller.delete()
                         notice = "任务已删除，可修改配置后重新保存"
                     },
-                    onRefreshMock = {
-                        controller.refreshMock()
-                        notice = "已完成一次本地模拟查询"
+                    onRefresh = {
+                        scope.launch {
+                            controller.refresh()
+                            notice = outcomeNotice("已重新查询", controller.task)
+                        }
                     },
                 )
             }
@@ -318,45 +442,91 @@ internal fun MonitorScreen(
             if (locked) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "任务运行中；暂停或停止后可修改配置。",
+                    text = "任务状态为运行中；暂停或停止后可修改配置。当前仅执行启动/继续/手动重查的一次查询。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
             }
 
+            if (catalogLoading) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "正在加载真实场馆、区域和座位数据…",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+
+            if (catalogError != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                CatalogErrorCard(
+                    error = catalogError,
+                    onRetry = {
+                        when {
+                            venuesError != null -> venuesReloadKey += 1
+                            regionsError != null -> regionsReloadKey += 1
+                            else -> seatsReloadKey += 1
+                        }
+                    },
+                )
+            }
+
             Spacer(modifier = Modifier.height(10.dp))
             ChipRow(
-                label = "图书馆",
-                items = venueOptions,
+                label = "图书馆（真实数据）",
+                items = venues,
                 selected = selectedVenue,
-                enabled = !locked,
+                enabled = !locked && !catalogLoading,
                 itemLabel = { it.name },
                 onSelected = { venue ->
-                    venueId = venue.id
-                    regionId = MockMonitorData.regionsForVenue(venue.id).first().id
-                    seatId = -1
+                    if (venue.id != venueId) {
+                        venueId = venue.id
+                        regionId = 0
+                        seatId = -1
+                        seatQuery = ""
+                        notice = null
+                    }
                 },
             )
 
             Spacer(modifier = Modifier.height(8.dp))
             ChipRow(
-                label = "区域（本地模拟）",
-                items = regionOptions,
+                label = "区域",
+                items = regions,
                 selected = selectedRegion,
-                enabled = !locked,
+                enabled = !locked && !regionsLoading,
                 itemLabel = { it.name },
                 onSelected = { region ->
-                    regionId = region.id
-                    seatId = -1
+                    if (region.id != regionId) {
+                        regionId = region.id
+                        seatId = -1
+                        seatQuery = ""
+                        notice = null
+                    }
                 },
             )
 
             Spacer(modifier = Modifier.height(10.dp))
             SeatDropdown(
-                seats = seatOptions,
+                seats = filteredSeats,
+                totalSeats = seats.size,
                 selectedSeat = selectedSeat,
-                enabled = !locked,
-                onSelected = { seat -> seatId = seat.id },
+                query = seatQuery,
+                onQueryChange = { value ->
+                    seatQuery = value
+                    notice = null
+                },
+                enabled = !locked && !seatsLoading,
+                onSelected = { seat ->
+                    seatId = seat.id
+                    notice = null
+                },
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -474,7 +644,7 @@ internal fun MonitorScreen(
                 )
             }
 
-            if (validationMessage != null && !locked) {
+            if (validationMessage != null && !locked && !catalogLoading && catalogError == null) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = validationMessage,
@@ -489,14 +659,20 @@ internal fun MonitorScreen(
                     val config = candidateConfig ?: return@Button
                     val freshNow = LocalDateTime.now()
                     nowState.value = freshNow
-                    val error = controller.saveAndStart(config)
-                    notice = error?.let(::validationMessage) ?: "任务已保存并启动（本地模拟）"
+                    scope.launch {
+                        saving = true
+                        val error = controller.saveAndStart(config)
+                        saving = false
+                        notice = error?.let(::validationMessage)
+                            ?: outcomeNotice("任务已保存并启动", controller.task)
+                    }
                 },
-                enabled = !locked && validationError == null && candidateConfig != null,
+                enabled = canSubmit,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
                     text = when {
+                        busy -> "正在查询真实座位状态…"
                         locked -> "监控运行中"
                         task == null -> "保存并启动"
                         else -> "应用修改并启动"
@@ -511,11 +687,13 @@ internal fun MonitorScreen(
 @Composable
 private fun TaskCard(
     task: MonitorTask,
+    busy: Boolean,
+    legacyMock: Boolean,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onStop: () -> Unit,
     onDelete: () -> Unit,
-    onRefreshMock: () -> Unit,
+    onRefresh: () -> Unit,
 ) {
     val statusColors = when (task.state) {
         MonitorTaskState.RUNNING -> MaterialTheme.colorScheme.primaryContainer to
@@ -572,10 +750,39 @@ private fun TaskCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (task.lastCheckedAtEpochMs != null && task.lastResult != null) {
+            if (legacyMock) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "这是 Batch B 的本地模拟任务，与 Batch C 真实数据不兼容。请删除旧任务后重新选择真实座位。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            } else if (busy) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "正在查询真实座位状态…",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            } else if (task.lastCheckedAtEpochMs != null && task.lastError != null) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "上次模拟查询 ${clockText(task.lastCheckedAtEpochMs)}：${resultText(task.lastResult)}",
+                    text = "上次查询 ${clockText(task.lastCheckedAtEpochMs)} 失败：${monitorErrorText(task.lastError)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            } else if (task.lastCheckedAtEpochMs != null && task.lastResult != null) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "上次查询 ${clockText(task.lastCheckedAtEpochMs)}：${resultText(task.lastResult)}",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = when (task.lastResult) {
@@ -586,46 +793,80 @@ private fun TaskCard(
                 )
             }
             Spacer(modifier = Modifier.height(12.dp))
-            Row(
+            if (legacyMock) {
+                OutlinedButton(
+                    onClick = onDelete,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("删除旧版模拟任务")
+                }
+            } else Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 when (task.state) {
                     MonitorTaskState.RUNNING -> {
-                        Button(onClick = onPause, modifier = Modifier.weight(1f)) {
+                        Button(onClick = onPause, enabled = !busy, modifier = Modifier.weight(1f)) {
                             Text("暂停")
                         }
-                        OutlinedButton(onClick = onStop, modifier = Modifier.weight(1f)) {
+                        OutlinedButton(onClick = onStop, enabled = !busy, modifier = Modifier.weight(1f)) {
                             Text("停止任务")
                         }
                     }
 
                     MonitorTaskState.PAUSED -> {
-                        Button(onClick = onResume, modifier = Modifier.weight(1f)) {
+                        Button(onClick = onResume, enabled = !busy, modifier = Modifier.weight(1f)) {
                             Text("继续监控")
                         }
-                        OutlinedButton(onClick = onStop, modifier = Modifier.weight(1f)) {
+                        OutlinedButton(onClick = onStop, enabled = !busy, modifier = Modifier.weight(1f)) {
                             Text("停止任务")
                         }
                     }
 
                     MonitorTaskState.STOPPED -> {
-                        Button(onClick = onResume, modifier = Modifier.weight(1f)) {
+                        Button(onClick = onResume, enabled = !busy, modifier = Modifier.weight(1f)) {
                             Text("启动监控")
                         }
-                        OutlinedButton(onClick = onDelete, modifier = Modifier.weight(1f)) {
+                        OutlinedButton(onClick = onDelete, enabled = !busy, modifier = Modifier.weight(1f)) {
                             Text("删除任务")
                         }
                     }
                 }
             }
-            if (task.state == MonitorTaskState.RUNNING) {
+            if (!legacyMock && task.state == MonitorTaskState.RUNNING) {
                 TextButton(
-                    onClick = onRefreshMock,
+                    onClick = onRefresh,
+                    enabled = !busy,
                     modifier = Modifier.align(Alignment.CenterHorizontally),
                 ) {
-                    Text("重新模拟一次查询")
+                    Text("重新查询一次")
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CatalogErrorCard(
+    error: MonitorError,
+    onRetry: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                text = "真实数据加载失败：${monitorErrorText(error)}",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            OutlinedButton(onClick = onRetry) {
+                Text("重试")
             }
         }
     }
@@ -665,19 +906,31 @@ private fun <T> ChipRow(
 
 @Composable
 private fun SeatDropdown(
-    seats: List<dev.csyverse.seatassistant.monitor.SeatOption>,
-    selectedSeat: dev.csyverse.seatassistant.monitor.SeatOption?,
+    seats: List<SeatOption>,
+    totalSeats: Int,
+    selectedSeat: SeatOption?,
+    query: String,
+    onQueryChange: (String) -> Unit,
     enabled: Boolean,
-    onSelected: (dev.csyverse.seatassistant.monitor.SeatOption) -> Unit,
+    onSelected: (SeatOption) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
-            text = "座位号（本地模拟）",
+            text = "座位号",
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(modifier = Modifier.height(4.dp))
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            enabled = enabled,
+            singleLine = true,
+            label = { Text("搜索座位号（可留空）") },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(modifier = Modifier.height(6.dp))
         Box(modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(
                 onClick = { expanded = true },
@@ -686,7 +939,12 @@ private fun SeatDropdown(
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
             ) {
                 Text(
-                    text = selectedSeat?.seatNumber ?: "请选择座位号",
+                    text = selectedSeat?.seatNumber
+                        ?: when {
+                            totalSeats == 0 -> "暂无可选座位"
+                            query.isNotBlank() -> "请选择座位号（匹配 ${seats.size} / 共 $totalSeats 个）"
+                            else -> "请选择座位号（共 $totalSeats 个）"
+                        },
                     modifier = Modifier.weight(1f),
                     textAlign = TextAlign.Start,
                 )
@@ -696,14 +954,22 @@ private fun SeatDropdown(
                 expanded = expanded,
                 onDismissRequest = { expanded = false },
             ) {
-                seats.forEach { seat ->
+                if (seats.isEmpty()) {
                     DropdownMenuItem(
-                        text = { Text(seat.seatNumber) },
-                        onClick = {
-                            expanded = false
-                            onSelected(seat)
-                        },
+                        text = { Text("没有匹配的座位号") },
+                        onClick = { expanded = false },
+                        enabled = false,
                     )
+                } else {
+                    seats.forEach { seat ->
+                        DropdownMenuItem(
+                            text = { Text(seat.seatNumber) },
+                            onClick = {
+                                expanded = false
+                                onSelected(seat)
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -759,6 +1025,27 @@ private fun TimeDropdown(
     }
 }
 
+private fun isDateTimeFetchable(
+    date: LocalDate,
+    startMinutes: Int,
+    endMinutes: Int,
+    now: LocalDateTime,
+): Boolean {
+    val today = now.toLocalDate()
+    if (date.isBefore(today) || date.isAfter(today.plusDays(2))) return false
+    if (
+        startMinutes < MonitorRules.OPENING_MINUTES ||
+        endMinutes > MonitorRules.CLOSING_MINUTES ||
+        startMinutes % MonitorRules.SLOT_STEP_MINUTES != 0 ||
+        endMinutes % MonitorRules.SLOT_STEP_MINUTES != 0 ||
+        endMinutes <= startMinutes
+    ) {
+        return false
+    }
+    if (date == today && startMinutes * 60 <= now.toLocalTime().toSecondOfDay()) return false
+    return true
+}
+
 private fun shortDate(date: LocalDate): String = "${date.monthValue}月${date.dayOfMonth}日"
 
 private fun timeRangeText(startMinutes: Int, endMinutes: Int): String =
@@ -769,7 +1056,7 @@ private fun clockText(epochMillis: Long): String =
         .format(Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()))
 
 private fun taskStatusText(task: MonitorTask): String = when (task.state) {
-    MonitorTaskState.RUNNING -> "运行中（本地模拟）"
+    MonitorTaskState.RUNNING -> "运行中"
     MonitorTaskState.PAUSED -> when (task.pauseReason) {
         MonitorPauseReason.APP_RESTARTED -> "已暂停（应用重新打开）"
         else -> "已暂停"
@@ -783,9 +1070,28 @@ private fun modeText(mode: MonitorMode): String = when (mode) {
 }
 
 private fun resultText(result: MonitorResult): String = when (result) {
-    MonitorResult.AVAILABLE -> "可预约（模拟）"
-    MonitorResult.UNAVAILABLE -> "不可预约（模拟：已被占用）"
-    MonitorResult.UNKNOWN -> "状态未知（模拟）"
+    MonitorResult.AVAILABLE -> "可预约（当前可选中）"
+    MonitorResult.UNAVAILABLE -> "不可预约（已被占用或当前不可选）"
+    MonitorResult.UNKNOWN -> "状态未知（需人工确认）"
+}
+
+private fun monitorErrorText(error: MonitorError): String = when (error) {
+    MonitorError.NETWORK -> "网络连接失败，请检查校园网"
+    MonitorError.TIMEOUT -> "查询超时"
+    MonitorError.TLS_ERROR -> "安全连接失败（证书校验未通过）"
+    MonitorError.AUTH_REQUIRED -> "登录已失效，请手动重新登录后继续"
+    MonitorError.RATE_LIMITED -> "请求过于频繁，请稍后重试"
+    MonitorError.SERVER_ERROR -> "服务器返回错误"
+    MonitorError.HTTP_ERROR -> "接口返回异常状态"
+    MonitorError.INVALID_RESPONSE -> "响应数据格式异常，结果未知"
+    MonitorError.SEAT_NOT_FOUND -> "目标座位不存在或座位号已变化"
+    MonitorError.UNKNOWN -> "查询失败，请稍后重试"
+}
+
+private fun outcomeNotice(prefix: String, task: MonitorTask?): String = when {
+    task?.lastError != null -> "$prefix；查询失败：${monitorErrorText(task.lastError)}"
+    task?.lastResult != null -> "$prefix；查询结果：${resultText(task.lastResult)}"
+    else -> prefix
 }
 
 private fun validationMessage(error: MonitorValidationError?): String? = when (error) {
@@ -798,4 +1104,5 @@ private fun validationMessage(error: MonitorValidationError?): String? = when (e
     MonitorValidationError.END_NOT_AFTER_START -> "结束时间必须晚于开始时间。"
     MonitorValidationError.START_IN_PAST -> "该时间段的开始时间已经过去，请选择更晚的时段。"
     MonitorValidationError.INTERVAL_OUT_OF_RANGE -> "查询间隔必须是 30–600 秒之间的整数。"
+    MonitorValidationError.LEGACY_MOCK_TASK -> "这是 Batch B 的本地模拟任务，请删除后使用真实数据重新创建。"
 }

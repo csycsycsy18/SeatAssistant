@@ -26,7 +26,7 @@
 ## 规划
 - A（已验收，标签 `batch-a-approved`）：见上。用户真机确认界面与各项功能正常。
 - B（已验收，标签 `batch-b-approved`）：见下。
-- C：座位模型与 provider/repository，解析及业务测试，获许可后才接真实数据。
+- C（已验收，标签 `batch-c-approved`）：真实只读数据源、严格解析、准确性对照；见文末。
 - D：合规后台执行与通知，处理断网、登录失效、超时、失败及显式停止。遵守 Android 系统限制；不保证无限锁屏保活。
 - E：暂缓自动预约；学校许可与正常提交机制确认前不实现。
 - F：UI、稳定性、可复现构建与交付。
@@ -50,3 +50,21 @@ Coroutines/Flow、DataStore 为后续优先方案，按阶段引入；Room 仅�
 - 首次启动后台监控再申请通知权限并引导电池白名单（D 实现）；B 不申请任何新权限。
 - 查询间隔预设 30 秒、60 秒，自定义 30–600 秒，默认 60 秒；每次串行查询完成后等待间隔。真实查询接入前仍按学校允许范围执行。
 - 通知只在“不可预约 → 可预约”状态变化时发出一次，持续可预约不重复通知（D 实现）。
+
+## Batch C 实际结构
+- `monitor/SimpleJson.kt`：无第三方依赖的严格 JSON 解析器，供只读 API 响应解析与 JVM 单测使用，避免为解析引入新依赖。
+- `monitor/RemoteSeatParser.kt`：解析场馆、区域、座位列表；仅保留 `id/seat_number/type/status/is_available/device_type` 等必要字段，显式忽略 `current_user_id/current_reservation_id` 等用户/预约信息。`evaluateSeat()` 为纯函数，校验目标 ID、区域、座位号，按页面可选规则返回 AVAILABLE/UNAVAILABLE/UNKNOWN。
+- `monitor/SeatDataRepository.kt`：`SeatDataRepository` 接口与 `HttpSeatRepository`。仅 HTTPS GET `/api/venues`、`/api/venues/{id}/regions`、`/api/seats/region/{id}?date=&start_time=&end_time=`；不发送 Cookie/Authorization，不跟随重定向，不关闭证书校验，连接/读取超时 10s/15s；HTTP/网络/TLS/API code 映射为 `MonitorError`。不记录响应体或 URL 查询日志。
+- `monitor/MonitorModels.kt`：新增 `MonitorError`、`ProviderResult`、真实目录模型 `VenueOption/RegionOption/SeatOption`、`MonitorDataSource(LEGACY_MOCK/REAL)` 与任务 `lastError`。
+- `monitor/MonitorController.kt`：`saveAndStart/resume/refresh` 改为协程异步执行一次真实只读检查；`isChecking` 暴露给 UI 禁用重复操作；失败保留错误，成功覆盖结果。后台定时循环不在 C。
+- `monitor/MonitorTaskStore.kt`：JSON 增加 `dataSource` 与 `lastError`；Batch B 旧记录缺少 `dataSource` 时按 `LEGACY_MOCK` 读取，不提升为真实任务。
+- `ui/monitor/MonitorScreen.kt`：真实场馆/区域/座位异步加载与重试；座位号搜索；结果与错误中文提示；旧版模拟任务单独警告并只允许删除。
+
+### Batch C 准确性规则（真机与原站页面核对）
+- `status=1 && is_available=true && type!=2 && device_type=seat` → 可预约；原站对应座位显示 available，详情按钮“确认预约”可点。
+- `is_available=false` → 不可预约；原站该座位显示 occupied。
+- `status=2/3`（即使 `is_available=true`）→ 不可预约；原站显示 occupied，详情按钮“不可选择”且禁用，不因 `is_available` 单独放宽。
+- `status=0` → 不可预约（禁用）。
+- `type=2` 长期专属座位：公开只读查询无法确认本人资格，仅在已明确不可选时返回不可预约，否则返回未知，不猜可预约。
+- 缺字段/非布尔或非数字状态/目标座位号变化/目标缺失 → 未知或 `SEAT_NOT_FOUND`，绝不误报可预约。
+- `MonitorRules.intervalsOverlap` 补充 `[start,end)` 区间模型测试：部分重叠/包含为 true，边界相接与不相交为 false。

@@ -24,10 +24,12 @@ internal class MonitorTaskStore(context: Context) {
         put("version", 1)
         put("id", task.id)
         put("mode", task.mode.name)
+        put("dataSource", task.dataSource.name)
         put("state", task.state.name)
         put("pauseReason", task.pauseReason?.name ?: JSONObject.NULL)
         put("lastCheckedAtEpochMs", task.lastCheckedAtEpochMs ?: JSONObject.NULL)
         put("lastResult", task.lastResult?.name ?: JSONObject.NULL)
+        put("lastError", task.lastError?.name ?: JSONObject.NULL)
         put("config", JSONObject().apply {
             put("venueId", task.config.venueId)
             put("venueName", task.config.venueName)
@@ -61,6 +63,12 @@ internal class MonitorTaskStore(context: Context) {
             id = root.getString("id"),
             config = config,
             mode = MonitorMode.valueOf(root.getString("mode")),
+            // Tasks written by Batch B have no dataSource and were local simulations.
+            dataSource = if (root.has("dataSource")) {
+                MonitorDataSource.valueOf(root.getString("dataSource"))
+            } else {
+                MonitorDataSource.LEGACY_MOCK
+            },
             state = MonitorTaskState.valueOf(root.getString("state")),
             pauseReason = if (root.isNull("pauseReason")) {
                 null
@@ -76,6 +84,11 @@ internal class MonitorTaskStore(context: Context) {
                 null
             } else {
                 MonitorResult.valueOf(root.getString("lastResult"))
+            },
+            lastError = if (!root.has("lastError") || root.isNull("lastError")) {
+                null
+            } else {
+                MonitorError.valueOf(root.getString("lastError"))
             },
         )
     }.getOrNull()

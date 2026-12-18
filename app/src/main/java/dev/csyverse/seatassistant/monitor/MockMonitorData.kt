@@ -1,17 +1,6 @@
 package dev.csyverse.seatassistant.monitor
 
-internal data class VenueOption(
-    val id: Int,
-    val name: String,
-)
-
-internal data class RegionOption(
-    val id: Int,
-    val venueId: Int,
-    val name: String,
-)
-
-internal data class SeatOption(
+private data class MockSeatOption(
     val id: Int,
     val regionId: Int,
     val seatNumber: String,
@@ -32,17 +21,17 @@ internal object MockMonitorData {
         RegionOption(id = 201, venueId = 2, name = "2F / 2FA"),
     )
 
-    val seats = listOf(
-        SeatOption(id = 1001, regionId = 101, seatNumber = "W-Z5089", mockAvailable = false),
-        SeatOption(id = 1002, regionId = 101, seatNumber = "W-Z5090", mockAvailable = true),
-        SeatOption(id = 1003, regionId = 101, seatNumber = "W-Z5102", mockAvailable = true),
-        SeatOption(id = 1004, regionId = 101, seatNumber = "W-Z5103", mockAvailable = false),
-        SeatOption(id = 1011, regionId = 102, seatNumber = "W-Z5150", mockAvailable = true),
-        SeatOption(id = 1012, regionId = 102, seatNumber = "W-Z5151", mockAvailable = false),
-        SeatOption(id = 1021, regionId = 103, seatNumber = "W-Z4050", mockAvailable = true),
-        SeatOption(id = 1022, regionId = 103, seatNumber = "W-Z4051", mockAvailable = true),
-        SeatOption(id = 2001, regionId = 201, seatNumber = "L-2F-001", mockAvailable = true),
-        SeatOption(id = 2002, regionId = 201, seatNumber = "L-2F-002", mockAvailable = false),
+    private val mockSeats = listOf(
+        MockSeatOption(id = 1001, regionId = 101, seatNumber = "W-Z5089", mockAvailable = false),
+        MockSeatOption(id = 1002, regionId = 101, seatNumber = "W-Z5090", mockAvailable = true),
+        MockSeatOption(id = 1003, regionId = 101, seatNumber = "W-Z5102", mockAvailable = true),
+        MockSeatOption(id = 1004, regionId = 101, seatNumber = "W-Z5103", mockAvailable = false),
+        MockSeatOption(id = 1011, regionId = 102, seatNumber = "W-Z5150", mockAvailable = true),
+        MockSeatOption(id = 1012, regionId = 102, seatNumber = "W-Z5151", mockAvailable = false),
+        MockSeatOption(id = 1021, regionId = 103, seatNumber = "W-Z4050", mockAvailable = true),
+        MockSeatOption(id = 1022, regionId = 103, seatNumber = "W-Z4051", mockAvailable = true),
+        MockSeatOption(id = 2001, regionId = 201, seatNumber = "L-2F-001", mockAvailable = true),
+        MockSeatOption(id = 2002, regionId = 201, seatNumber = "L-2F-002", mockAvailable = false),
     )
 
     fun venue(venueId: Int): VenueOption? = venues.firstOrNull { it.id == venueId }
@@ -53,10 +42,12 @@ internal object MockMonitorData {
         regions.filter { it.venueId == venueId }
 
     fun seatsForRegion(regionId: Int): List<SeatOption> =
-        seats.filter { it.regionId == regionId }
+        mockSeats.filter { it.regionId == regionId }.map {
+            SeatOption(id = it.id, regionId = it.regionId, seatNumber = it.seatNumber, type = 1)
+        }
 
     fun check(seatId: Int, regionId: Int): MonitorResult {
-        val seat = seats.firstOrNull { it.id == seatId } ?: return MonitorResult.UNKNOWN
+        val seat = mockSeats.firstOrNull { it.id == seatId } ?: return MonitorResult.UNKNOWN
         if (seat.regionId != regionId) return MonitorResult.UNKNOWN
         return if (seat.mockAvailable) MonitorResult.AVAILABLE else MonitorResult.UNAVAILABLE
     }

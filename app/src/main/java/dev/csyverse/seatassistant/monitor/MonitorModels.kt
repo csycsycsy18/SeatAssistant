@@ -6,6 +6,11 @@ internal enum class MonitorMode {
     NOTIFY_ONLY,
 }
 
+internal enum class MonitorDataSource {
+    LEGACY_MOCK,
+    REAL,
+}
+
 internal enum class MonitorTaskState {
     RUNNING,
     PAUSED,
@@ -22,6 +27,42 @@ internal enum class MonitorResult {
     UNAVAILABLE,
     UNKNOWN,
 }
+
+internal enum class MonitorError {
+    NETWORK,
+    TIMEOUT,
+    TLS_ERROR,
+    AUTH_REQUIRED,
+    RATE_LIMITED,
+    SERVER_ERROR,
+    HTTP_ERROR,
+    INVALID_RESPONSE,
+    SEAT_NOT_FOUND,
+    UNKNOWN,
+}
+
+internal sealed interface ProviderResult<out T> {
+    data class Success<T>(val value: T) : ProviderResult<T>
+    data class Failure(val error: MonitorError) : ProviderResult<Nothing>
+}
+
+internal data class VenueOption(
+    val id: Int,
+    val name: String,
+)
+
+internal data class RegionOption(
+    val id: Int,
+    val venueId: Int,
+    val name: String,
+)
+
+internal data class SeatOption(
+    val id: Int,
+    val regionId: Int,
+    val seatNumber: String,
+    val type: Int = 1,
+)
 
 internal data class MonitorConfig(
     val venueId: Int,
@@ -40,8 +81,10 @@ internal data class MonitorTask(
     val id: String,
     val config: MonitorConfig,
     val mode: MonitorMode = MonitorMode.NOTIFY_ONLY,
+    val dataSource: MonitorDataSource = MonitorDataSource.REAL,
     val state: MonitorTaskState,
     val pauseReason: MonitorPauseReason? = null,
     val lastCheckedAtEpochMs: Long? = null,
     val lastResult: MonitorResult? = null,
+    val lastError: MonitorError? = null,
 )
