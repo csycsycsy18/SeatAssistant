@@ -19,7 +19,7 @@
 错误处理边界：主文档加载网络错误、HTTP >= 400、任何 TLS 证书错误和渲染进程退出均显示原生错误页；TLS 错误调用 `handler.cancel()`，不提供继续访问。渲染进程退出后的“重试”会重建 WebView 并重新加载最后一个允许的 HTTPS 地址。
 
 ### 目标站 WebView 兼容注入
-- 仅对 `zw.cqupt.edu.cn` 页面在 `onPageFinished` 注入幂等兼容脚本，不触及 SSO 域名，不修改远程站点文件，也不读取/导出站点令牌。
+- 仅对 `zw.cqupt.edu.cn` 页面在 `onPageFinished` 注入幂等兼容脚本，不触及 SSO 域名，不修改远程站点文件。兼容脚本本身不读取令牌；Batch E 仅在目标站页面读取 WebView 已持久化的 `localStorage.token` 到进程内存供正常预约请求使用，不落盘、不记日志、不导出。
 - 缩放：用户需要的是浏览器 Ctrl+滚轮式整页缩放，而非双指放大镜。脚本根据物理 WebView 宽度和当前百分比计算 `layoutWidth = round(physicalWidth * 100 / percent)`、`scale = percent / 100`，将目标页 viewport 设为 `width=layoutWidth, initial-scale=scale, minimum-scale=scale, maximum-scale=scale, user-scalable=no`。页面会按更宽/更窄的布局重新排版，再整体缩放；图片、间距、文字一起变化，不保留双指缩放。默认 80% 时，360px 物理宽度对应 450px 布局宽度与 0.8 视觉比例。脚本同时保留运行时接口 `window.__seatAssistantSetPageZoom(percent)` / `window.__seatAssistantGetPageZoom()`，供后续原生设置入口调用。
 - 高度兼容：真机 WebView 158 报告 `window.innerHeight=740`、`visualViewport.height=740`，但 CSS `100vh/dvh/svh/lvh` 与高度媒体查询均按 0 计算。原站 `.mobile-shell { min-height:100vh }` 与 `.reserve-seat-page .reserve-step-content { min-height:calc(100vh - 64px) }` 因而为 0，导致 `.seat-map` 内 `.map-container` 高度为 0、座位层被 `overflow:hidden` 裁掉。兼容脚本把真实 `window.innerHeight` 写入 `--seat-assistant-vh`，仅覆盖 `body`、`.mobile-shell` 及座位页内容区的最小高度，并在 `resize`/`visibilitychange` 更新。
 
@@ -28,7 +28,7 @@
 - B（已验收，标签 `batch-b-approved`）：见下。
 - C（已验收，标签 `batch-c-approved`）：真实只读数据源、严格解析、准确性对照；见文末。
 - D（已验收，标签 `batch-d-approved`）：真实前台服务、周期查询、退避、本地通知、权限/电池引导、可选1秒高频；见文末。
-- E：暂缓自动预约；学校许可与正常提交机制确认前不实现。
+- E（已验收，标签 `batch-e-approved`）：仅通知/自动预约双模式、真实正常提交、结果确认与安全暂停；见文末。
 - F：UI、稳定性、可复现构建与交付。
 
 Coroutines/Flow、DataStore 为后续优先方案，按阶段引入；Room 仅在实际需要时评估。不引入远端服务或独立认证。WorkManager 不是实时轮询方案，具体后台技术待 D 评估。
@@ -76,5 +76,14 @@ Coroutines/Flow、DataStore 为后续优先方案，按阶段引入；Room 仅�
 - `monitor/MonitorController.kt`：进程内单例 `getInstance()` 供 UI 与 Service 共享；结果由非 AVAILABLE 变为 AVAILABLE 时发提醒；查询失败保留上次成功结果仅写 lastError，连续 AVAILABLE 不重复通知；AUTH_REQUIRED 时暂停为 AUTH_EXPIRED 并提醒；恢复时保留上次结果用于过渡判断。`expireIfTargetStarted()` 与 `runCheck` 前后均检查 `now >= 目标日期+开始时间`；到期立即置 STOPPED、stopReason=TARGET_STARTED_OR_EXPIRED、保留最后查询结果/错误、发到期通知，且不再发起网络请求或可预约提醒。
 - `monitor/MonitorRules.kt`：新增 `MonitorSchedule.delaySeconds`（配置间隔 1–600，连续失败每次翻倍、上限 600）、`shouldNotifyAvailability`、`shouldPauseForRateLimit`（连续 5 次限流）；`MIN_INTERVAL_SECONDS=1`、`DEFAULT_INTERVAL_SECONDS=60`。
 - `ui/monitor/MonitorScreen.kt`：运行时通知权限申请、电池白名单说明对话框（可去设置/取消/仍然启动）、启动前权限门控、暂停/停止/删除同时停止服务、后台运行警告、系统通知文字；草稿表单通过根部 SaveableStateHolder 在关闭监控页后保留。
-- `AndroidManifest.xml`：新增 POST_NOTIFICATIONS、FOREGROUND_SERVICE、FOREGROUND_SERVICE_SPECIAL_USE、WAKE_LOCK、REQUEST_IGNORE_BATTERY_OPTIMIZATIONS；注册非导出 MonitorService，specialUse property。无 RECEIVE_BOOT_COMPLETED、无新依赖、无 POST/自动提交权限。
+- `AndroidManifest.xml`：D 新增 POST_NOTIFICATIONS、FOREGROUND_SERVICE、FOREGROUND_SERVICE_SPECIAL_USE、WAKE_LOCK、REQUEST_IGNORE_BATTERY_OPTIMIZATIONS；注册非导出 MonitorService，specialUse property。无 RECEIVE_BOOT_COMPLETED、无新依赖。E 复用现有网络权限，通过 HTTPS 正常接口提交，不新增 Android 权限。
 - 到期规则：`MonitorRules.isTargetStartReached`（到达或超过本地目标开始时间即为 true）与 `targetStartEpochMillis`（按设备本地时区计算等待上限）；不会自动改变日期或开始/结束时间。
+
+## Batch E 实际结构
+- `monitor/MonitorAuthSession.kt`：进程内易失令牌缓存；从 WebView `evaluateJavascript` 读取的 JSON 字符串中解码，只保存在 `@Volatile` 内存字段，清空/进程结束即失效；`SeatWebScreen` 在目标站页面完成、延迟1.5/5秒及回到前台时刷新。令牌不进入 `MonitorTaskStore`、偏好、日志、通知或外部请求。
+- `monitor/ReservationBooking.kt`：正常预约请求体构造与响应分类纯逻辑。请求体使用 `seat_id/reserve_date/start_time/end_time`（`HH:mm:ss`）；`Confirmed` 仅对应 HTTP2xx+业务码200/201；`Rejected` 对应明确的4xx/业务拒绝；`Failed` 区分认证、限流、超时、网络、TLS、服务端、格式异常。
+- `monitor/SeatDataRepository.kt`：新增同源 HTTPS `POST /api/reservations`，使用 Bearer 会话头、JSON、固定长度、TLS校验、不跟随重定向、超时与错误分类；不记录请求头或响应正文。
+- `monitor/MonitorModels.kt` / `MonitorTaskStore.kt`：`MonitorMode.AUTO_BOOK`；暂停原因 `BOOKING_FAILED`、`BOOKING_RESULT_UNKNOWN`；停止原因 `BOOKING_SUCCEEDED`；持久化最近提交时间与服务器/错误文案，不持久化令牌。
+- `monitor/MonitorController.kt`：仅通知模式保持原行为；自动模式在新进入 AVAILABLE 时调用一次 `attemptAutoBooking`。确认成功→STOPPED/BOOKING_SUCCEEDED并通知；明确拒绝→PAUSED/BOOKING_FAILED并通知；认证/限流→对应暂停；不确定→PAUSED/BOOKING_RESULT_UNKNOWN并通知核对记录。任何失败均不让服务继续自动重试；用户核对后手动继续/重新启动才会再次进入尝试流程。
+- `monitor/MonitorNotifications.kt`：新增通知 ID 2005自动预约成功、2006自动预约失败、2007预约结果未知；高优先级、仅本地展示目标/时段/服务器文案。
+- `ui/monitor/MonitorScreen.kt`：新增“监控模式”选择（仅通知/自动提交预约）及说明；默认仅通知；任务卡显示自动预约结果与最近提交时间。

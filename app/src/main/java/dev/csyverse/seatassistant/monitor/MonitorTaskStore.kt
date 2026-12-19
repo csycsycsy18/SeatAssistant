@@ -31,6 +31,8 @@ internal class MonitorTaskStore(context: Context) {
         put("lastCheckedAtEpochMs", task.lastCheckedAtEpochMs ?: JSONObject.NULL)
         put("lastResult", task.lastResult?.name ?: JSONObject.NULL)
         put("lastError", task.lastError?.name ?: JSONObject.NULL)
+        put("lastBookingAtEpochMs", task.lastBookingAtEpochMs ?: JSONObject.NULL)
+        put("lastBookingMessage", task.lastBookingMessage ?: JSONObject.NULL)
         put("config", JSONObject().apply {
             put("venueId", task.config.venueId)
             put("venueName", task.config.venueName)
@@ -95,6 +97,16 @@ internal class MonitorTaskStore(context: Context) {
                 null
             } else {
                 MonitorError.valueOf(root.getString("lastError"))
+            },
+            lastBookingAtEpochMs = if (!root.has("lastBookingAtEpochMs") || root.isNull("lastBookingAtEpochMs")) {
+                null
+            } else {
+                root.getLong("lastBookingAtEpochMs")
+            },
+            lastBookingMessage = if (!root.has("lastBookingMessage") || root.isNull("lastBookingMessage")) {
+                null
+            } else {
+                root.getString("lastBookingMessage")
             },
         )
     }.getOrNull()

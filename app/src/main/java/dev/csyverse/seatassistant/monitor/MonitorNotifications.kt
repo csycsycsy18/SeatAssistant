@@ -23,6 +23,9 @@ internal object MonitorNotifications {
     const val AUTH_NOTIFICATION_ID = 2002
     const val TARGET_EXPIRED_NOTIFICATION_ID = 2003
     const val RATE_LIMIT_NOTIFICATION_ID = 2004
+    const val BOOKING_SUCCESS_NOTIFICATION_ID = 2005
+    const val BOOKING_FAILED_NOTIFICATION_ID = 2006
+    const val BOOKING_UNKNOWN_NOTIFICATION_ID = 2007
 
     fun ensureChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -127,6 +130,78 @@ internal object MonitorNotifications {
             .setContentIntent(contentIntent(context))
             .build()
         notifySafely(context, RATE_LIMIT_NOTIFICATION_ID, notification)
+    }
+
+    fun notifyBookingSucceeded(context: Context, config: MonitorConfig, message: String?) {
+        if (!MonitorPermissions.hasNotificationPermission(context)) return
+        ensureChannels(context)
+        val target = "${config.venueName} · ${config.regionName} · ${config.seatNumber}"
+        val timing = "${shortDate(config.date)} ${timeRange(config.startMinutes, config.endMinutes)}"
+        val detail = message?.takeIf { it.isNotBlank() } ?: "预约成功"
+        val notification = NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_monitor)
+            .setContentTitle("自动预约成功")
+            .setContentText("$target $timing")
+            .setStyle(
+                NotificationCompat.BigTextStyle().bigText(
+                    "服务器已确认预约成功：$detail\n$target\n目标时段：$timing\n请按时到馆签到。",
+                ),
+            )
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setContentIntent(contentIntent(context))
+            .build()
+        notifySafely(context, BOOKING_SUCCESS_NOTIFICATION_ID, notification)
+    }
+
+    fun notifyBookingFailed(context: Context, config: MonitorConfig, message: String?) {
+        if (!MonitorPermissions.hasNotificationPermission(context)) return
+        ensureChannels(context)
+        val target = "${config.venueName} · ${config.regionName} · ${config.seatNumber}"
+        val timing = "${shortDate(config.date)} ${timeRange(config.startMinutes, config.endMinutes)}"
+        val detail = message?.takeIf { it.isNotBlank() } ?: "服务器未接受本次预约"
+        val notification = NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_monitor)
+            .setContentTitle("自动预约未成功，监控已暂停")
+            .setContentText(detail)
+            .setStyle(
+                NotificationCompat.BigTextStyle().bigText(
+                    "自动预约失败：$detail\n$target\n目标时段：$timing\n任务已暂停，请核对原因后手动继续。",
+                ),
+            )
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setContentIntent(contentIntent(context))
+            .build()
+        notifySafely(context, BOOKING_FAILED_NOTIFICATION_ID, notification)
+    }
+
+    fun notifyBookingResultUnknown(context: Context, config: MonitorConfig, reason: String?) {
+        if (!MonitorPermissions.hasNotificationPermission(context)) return
+        ensureChannels(context)
+        val target = "${config.venueName} · ${config.regionName} · ${config.seatNumber}"
+        val timing = "${shortDate(config.date)} ${timeRange(config.startMinutes, config.endMinutes)}"
+        val detail = reason?.takeIf { it.isNotBlank() } ?: "提交过程中发生网络或服务器异常"
+        val notification = NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_monitor)
+            .setContentTitle("自动预约结果未知，请核对记录")
+            .setContentText(detail)
+            .setStyle(
+                NotificationCompat.BigTextStyle().bigText(
+                    "提交过程中出现异常：$detail\n$target\n目标时段：$timing\n请打开原站“记录”确认是否预约成功；为避免重复预约，任务已暂停，请勿直接反复重试。",
+                ),
+            )
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setContentIntent(contentIntent(context))
+            .build()
+        notifySafely(context, BOOKING_UNKNOWN_NOTIFICATION_ID, notification)
     }
 
     fun buildOngoingNotification(context: Context, task: MonitorTask): Notification {

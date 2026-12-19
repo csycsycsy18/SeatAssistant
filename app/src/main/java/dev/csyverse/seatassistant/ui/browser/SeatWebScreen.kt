@@ -62,6 +62,7 @@ import dev.csyverse.seatassistant.browser.isAllowedInApp
 import dev.csyverse.seatassistant.browser.isTargetSite
 import dev.csyverse.seatassistant.browser.navigationDecisionFor
 import dev.csyverse.seatassistant.browser.normalizePageZoomPercent
+import dev.csyverse.seatassistant.monitor.MonitorAuthSession
 import kotlinx.coroutines.launch
 
 // Target-site only compatibility shim applied after each page load:
@@ -186,7 +187,12 @@ fun SeatWebScreen(
         } else {
             val observer = LifecycleEventObserver { _, event ->
                 when (event) {
-                    Lifecycle.Event.ON_RESUME -> view.onResume()
+                    Lifecycle.Event.ON_RESUME -> {
+                        view.onResume()
+                        captureSessionToken(view)
+                        view.postDelayed({ captureSessionToken(view) }, 1_000L)
+                    }
+
                     Lifecycle.Event.ON_PAUSE -> view.onPause()
                     else -> Unit
                 }
@@ -349,6 +355,9 @@ private fun createSeatWebView(
                     buildPageCompatibilityScript(DEFAULT_PAGE_ZOOM_PERCENT),
                     null,
                 )
+                captureSessionToken(view)
+                view.postDelayed({ captureSessionToken(view) }, 1_500L)
+                view.postDelayed({ captureSessionToken(view) }, 5_000L)
             }
             onHistoryChanged(view?.canGoBack() == true)
             if (!isLoadError()) {
@@ -420,6 +429,15 @@ private fun createSeatWebView(
     doOnLayout {
         // Do not navigate from the factory before the native WebView is attached and measured.
         post { loadInitialUrlAfterLayout() }
+    }
+}
+
+private fun captureSessionToken(view: WebView?) {
+    if (view == null || !view.isAttachedToWindow) return
+    view.evaluateJavascript(MonitorAuthSession.READ_TOKEN_SCRIPT) { raw ->
+        if (view.isAttachedToWindow) {
+            MonitorAuthSession.updateFromEvaluation(raw)
+        }
     }
 }
 

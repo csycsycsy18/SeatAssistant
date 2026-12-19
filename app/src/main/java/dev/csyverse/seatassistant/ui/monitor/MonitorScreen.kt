@@ -107,6 +107,7 @@ internal fun MonitorScreen(
     val task = controller.task
     val checking = controller.isChecking
     val initialConfig = remember { controller.task?.config }
+    val initialMode = remember { controller.task?.mode ?: MonitorMode.NOTIFY_ONLY }
     val scope = rememberCoroutineScope()
 
     val nowState = remember { mutableStateOf(LocalDateTime.now()) }
@@ -151,6 +152,7 @@ internal fun MonitorScreen(
     var notice by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     var highFrequencyPrompt by remember { mutableStateOf<HighFrequencyPrompt?>(null) }
+    var monitorMode by rememberSaveable { mutableStateOf(initialMode) }
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -498,7 +500,7 @@ internal fun MonitorScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = "Batch D：运行中的任务使用前台服务按间隔只读查询并发送本地通知；不提交预约、不导出 Cookie/Token。未授权通知或未加入电池白名单时，后台运行可能受限。",
+                    text = "Batch E：仅通知模式只读查询；自动提交预约模式在发现可预约时通过当前已登录会话提交一次正常预约，结果以服务器确认为准。未授权通知或未加入电池白名单时后台运行可能受限。",
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(12.dp),
                 )
@@ -804,6 +806,47 @@ internal fun MonitorScreen(
                 }
             }
 
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = "监控模式",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = monitorMode == MonitorMode.NOTIFY_ONLY,
+                    onClick = {
+                        monitorMode = MonitorMode.NOTIFY_ONLY
+                        notice = null
+                    },
+                    enabled = !locked,
+                    label = { Text("仅通知") },
+                )
+                FilterChip(
+                    selected = monitorMode == MonitorMode.AUTO_BOOK,
+                    onClick = {
+                        monitorMode = MonitorMode.AUTO_BOOK
+                        notice = null
+                    },
+                    enabled = !locked,
+                    label = { Text("自动提交预约") },
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = if (monitorMode == MonitorMode.AUTO_BOOK) {
+                    "发现可预约时通过当前已登录会话自动提交一次正常预约，结果以服务器确认为准；成功后停止任务，失败或结果未知会暂停并提醒，需人工核对。"
+                } else {
+                    "只在目标可预约时发送本地通知，不提交预约。"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
             if (validationMessage != null && !locked && !catalogLoading && catalogError == null) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
@@ -820,7 +863,7 @@ internal fun MonitorScreen(
                     val freshNow = LocalDateTime.now()
                     nowState.value = freshNow
                     launchMonitoring("任务已保存并启动") {
-                        controller.saveAndStart(config)
+                        controller.saveAndStart(config, monitorMode)
                     }
                 },
                 enabled = canSubmit,
@@ -828,7 +871,11 @@ internal fun MonitorScreen(
             ) {
                 Text(
                     text = when {
-                        busy -> "正在查询真实座位状态…"
+                        busy -> if (monitorMode == MonitorMode.AUTO_BOOK) {
+                            "正在查询或提交自动预约…"
+                        } else {
+                            "正在查询真实座位状态…"
+                        }
                         locked -> "监控运行中"
                         task == null -> "保存并启动"
                         else -> "应用修改并启动"
@@ -1021,7 +1068,11 @@ private fun TaskCard(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "正在查询真实座位状态…",
+                        text = if (task.mode == MonitorMode.AUTO_BOOK) {
+                            "正在查询或提交自动预约…"
+                        } else {
+                            "正在查询真实座位状态…"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
@@ -1043,6 +1094,22 @@ private fun TaskCard(
                         MonitorResult.AVAILABLE -> Color(0xFF1B7F3A)
                         MonitorResult.UNAVAILABLE -> MaterialTheme.colorScheme.error
                         MonitorResult.UNKNOWN -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+            if (task.lastBookingAtEpochMs != null && !task.lastBookingMessage.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "最近预约提交 ${clockText(task.lastBookingAtEpochMs)}：${task.lastBookingMessage}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = when {
+                        task.stopReason == MonitorStopReason.BOOKING_SUCCEEDED -> Color(0xFF1B7F3A)
+                        task.pauseReason == MonitorPauseReason.BOOKING_FAILED ||
+                            task.pauseReason == MonitorPauseReason.BOOKING_RESULT_UNKNOWN ->
+                            MaterialTheme.colorScheme.error
+
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
                 )
             }
@@ -1315,17 +1382,21 @@ private fun taskStatusText(task: MonitorTask): String = when (task.state) {
         MonitorPauseReason.APP_RESTARTED -> "已暂停（应用重新打开）"
         MonitorPauseReason.AUTH_EXPIRED -> "已暂停（登录失效）"
         MonitorPauseReason.RATE_LIMITED -> "已暂停（请求过于频繁）"
+        MonitorPauseReason.BOOKING_FAILED -> "已暂停（自动预约失败）"
+        MonitorPauseReason.BOOKING_RESULT_UNKNOWN -> "已暂停（预约结果未知）"
         else -> "已暂停"
     }
 
     MonitorTaskState.STOPPED -> when (task.stopReason) {
         MonitorStopReason.TARGET_STARTED_OR_EXPIRED -> "已停止（目标时段已开始或过期）"
+        MonitorStopReason.BOOKING_SUCCEEDED -> "已停止（自动预约成功）"
         else -> "已停止"
     }
 }
 
 private fun modeText(mode: MonitorMode): String = when (mode) {
     MonitorMode.NOTIFY_ONLY -> "可用时通知（已接入系统通知）"
+    MonitorMode.AUTO_BOOK -> "自动提交预约（成功后停止）"
 }
 
 private fun resultText(result: MonitorResult): String = when (result) {

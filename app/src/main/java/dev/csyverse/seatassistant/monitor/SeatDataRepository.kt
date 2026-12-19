@@ -26,6 +26,11 @@ internal interface SeatDataRepository {
     ): ProviderResult<List<SeatOption>>
 
     suspend fun checkSeat(config: MonitorConfig): ProviderResult<MonitorResult>
+
+    suspend fun submitReservation(
+        config: MonitorConfig,
+        authToken: String,
+    ): BookingOutcome
 }
 
 internal fun monitorErrorForHttpStatus(status: Int): MonitorError? = when (status) {
@@ -100,6 +105,53 @@ internal class HttpSeatRepository(
                 }
             }
         }
+
+    override suspend fun submitReservation(
+        config: MonitorConfig,
+        authToken: String,
+    ): BookingOutcome = withContext(Dispatchers.IO) {
+        var connection: HttpsURLConnection? = null
+        try {
+            val url = URL(baseUrl.trimEnd('/') + "/api/reservations")
+            if (!url.protocol.equals("https", ignoreCase = true)) {
+                return@withContext BookingOutcome.Failed(MonitorError.UNKNOWN)
+            }
+            connection = (url.openConnection() as HttpsURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
+                instanceFollowRedirects = false
+                useCaches = false
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("Authorization", "Bearer $authToken")
+                setRequestProperty("User-Agent", "SeatAssistant/1.0")
+            }
+            val payload = buildReservationRequestBody(config).toByteArray(Charsets.UTF_8)
+            connection.setFixedLengthStreamingMode(payload.size)
+            connection.outputStream.use { output -> output.write(payload) }
+
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            ReservationResponseParser.parseBooking(status, body)
+        } catch (_: SocketTimeoutException) {
+            BookingOutcome.Failed(MonitorError.TIMEOUT)
+        } catch (_: SSLException) {
+            BookingOutcome.Failed(MonitorError.TLS_ERROR)
+        } catch (_: UnknownHostException) {
+            BookingOutcome.Failed(MonitorError.NETWORK)
+        } catch (_: ConnectException) {
+            BookingOutcome.Failed(MonitorError.NETWORK)
+        } catch (_: IOException) {
+            BookingOutcome.Failed(MonitorError.NETWORK)
+        } catch (_: Exception) {
+            BookingOutcome.Failed(MonitorError.UNKNOWN)
+        } finally {
+            connection?.disconnect()
+        }
+    }
 
     private suspend fun requestSeats(
         regionId: Int,

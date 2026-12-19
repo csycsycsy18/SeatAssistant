@@ -4,6 +4,7 @@ import java.time.LocalDate
 
 internal enum class MonitorMode {
     NOTIFY_ONLY,
+    AUTO_BOOK,
 }
 
 internal enum class MonitorDataSource {
@@ -22,10 +23,13 @@ internal enum class MonitorPauseReason {
     APP_RESTARTED,
     AUTH_EXPIRED,
     RATE_LIMITED,
+    BOOKING_FAILED,
+    BOOKING_RESULT_UNKNOWN,
 }
 
 internal enum class MonitorStopReason {
     TARGET_STARTED_OR_EXPIRED,
+    BOOKING_SUCCEEDED,
 }
 
 internal enum class MonitorResult {
@@ -94,4 +98,6 @@ internal data class MonitorTask(
     val lastCheckedAtEpochMs: Long? = null,
     val lastResult: MonitorResult? = null,
     val lastError: MonitorError? = null,
+    val lastBookingAtEpochMs: Long? = null,
+    val lastBookingMessage: String? = null,
 )
