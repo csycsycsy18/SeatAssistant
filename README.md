@@ -2,7 +2,7 @@
 
 重庆邮电大学图书馆座位预约助手（Android，个人使用）。原网站：https://zw.cqupt.edu.cn/ 。
 
-当前阶段：P0/A/B/C/D/E 均已验收并打标签。Batch F 最终整理、稳定性补验、可复现交付进行中。
+当前阶段：P0/A/B/C/D/E/F 均已验收并打标签。Batch G 零点自动预约后天座位开始实现。
 
 ## 当前能力（Batch A）
 - 默认首页直接加载原网站，保留预约、签到、暂离、记录、收藏等网页原有流程。
@@ -49,6 +49,12 @@
 - 自动预约只在结果进入可预约状态时触发一次；持续可预约、网络失败后仍保留旧结果等不会反复提交。任务卡显示模式、最近预约提交时间与结果；应用不自动取消已有预约、不自动登录、不绕过资格或验证码。
 - 本批真机测试中两次成功自动预约均在预约开始前由测试流程按用户要求取消，服务器核对活动预约数为0；应用本身不包含自动取消功能。
 
+## Batch F 最终交付（`batch-f-approved`）
+- 最终版本 `1.0.0 (versionCode 2)`；正式 release 包非 debuggable，关闭了会导致启动崩溃的实验性 R8/packageScope 优化，见发布验证记录。
+- 最终可安装包：[app-release-signed.apk](app/build/outputs/apk/release/app-release-signed.apk)，SHA-256 `3A393569F396408801C574197CA813E2FA044EF072BF829E24D8BB5FF83CF0F0`；调试验证包保留在 `app/build/outputs/apk/debug/app-debug.apk`。
+- 51 项单元测试全部通过，Lint 0 errors/13 warnings；最终发布包已安装 V2426A 真机并验证启动、WebView、原登录会话和用户原任务保留。
+- 面向用户的操作说明与故障含义见 [使用说明](docs/USER_GUIDE.md)，版本、签名、构建命令、发布事故修复和哈希见 [发布验证记录](docs/RELEASE_VERIFICATION.md)。
+
 ## 本地构建（Windows）
 在包含 `gradlew.bat` 的现有工程根目录执行：
 
@@ -69,5 +75,7 @@ Debug APK 预期路径：`app/build/outputs/apk/debug/app-debug.apk`。使用 An
 - [需求与边界](docs/REQUIREMENTS.md)
 - [架构与基线](docs/ARCHITECTURE.md)
 - [开发进度与验收](docs/PROGRESS.md)
+- [最终版使用说明](docs/USER_GUIDE.md)
+- [发布构建与验证记录](docs/RELEASE_VERIFICATION.md)
 
 DeepSeek Harness 主开发智能体负责工程实现、构建、测试与版本管理；用户负责必要决策、手动统一身份认证、真实预约测试授权及真机验收。自动提交仅在用户显式选择自动预约模式后按正常接口执行；不自动登录。每批经用户验收后才提交稳定版本并打标签。禁止将密码、Cookie、Token、原始 HAR 或签名文件纳入交付和版本库。

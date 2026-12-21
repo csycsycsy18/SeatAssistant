@@ -280,7 +280,7 @@ internal class MonitorController(
         MonitorError.TLS_ERROR -> "提交预约时安全连接失败"
         MonitorError.SERVER_ERROR -> "预约服务器返回错误，结果未知"
         MonitorError.INVALID_RESPONSE -> "预约响应格式异常，结果未知"
-        MonitorError.HTTP_ERROR -> "预约接口返回异常状态，结果未知"
+        MonitorError.HTTP_ERROR -> "预约接口返回非预期 HTTP 状态（如重定向），结果未知"
         else -> "提交预约过程中发生异常，结果未知"
     }
 

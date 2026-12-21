@@ -1,6 +1,6 @@
 # 开发进度
 
-更新时间：2026-12-19。当前分支 `main`；P0/A/B/C/D/E 均已验收并打标签。Batch F 最终整理、稳定性补验、可复现交付进行中。
+更新时间：2026-12-21。当前分支 `main`；P0/A/B/C/D/E/F 均已验收并打标签。Batch G 零点自动预约后天座位开始实现。
 
 | 阶段 | 状态 | 验收 |
 |---|---|---|
@@ -10,7 +10,7 @@
 | C | 已验收（`batch-c-approved`） | 用户确认通过；真实目录与只读查询、严格解析、108 样本/时间边界/未知状态/异常响应测试、页面结果对照 |
 | D | 已验收（`batch-d-approved`） | 前台服务/常驻通知/周期节拍/提醒/权限引导/停止/到期自动停止/可选1秒高频已由用户验收 |
 | E | 已验收（`batch-e-approved`） | 仅通知/自动预约双模式、正常提交、服务器确认、失败安全暂停；两次成功预约均已在开始前取消，用户已验收 |
-| F | 进行中 | 最终整理、稳定性补验、可复现构建、源码/APK/说明 |
+| F | 已验收（`batch-f-approved`） | 版本1.0.0、UI整理、51项单测、Lint、R8发布崩溃修复、正式签名包、使用/发布说明；用户已验收 |
 
 ## 验收记录
 - 2026-12-17：用户确认 Batch A 当前界面满意、各项功能正常。验收依据包含校园网手动统一认证、座位视图显示与详情交互、浏览器式整页 80% 缩放及正常网页操作。
@@ -23,6 +23,8 @@
 - 2026-12-18：用户确认 Batch D 已审查并批准进入 Batch E；Batch D 已提交并创建 `batch-d-approved`，验收 APK SHA-256 `5EED23CBD848AF49E8FCEE309CED9321BEEB85AC4CC9F769906AB6912EF3098E`。
 - 2026-12-18：用户说明账号当前无有效预约，授权进入 Batch E 实际预约测试，并要求每次成功预约后须在预约开始前取消才可下一次测试。已完成两次成功自动预约并均在开始前取消，服务器核对活动预约数回到0。
 - 2026-12-19：用户确认已验收 Batch E，并批准进行 Batch F。E 已提交并创建 `batch-e-approved`。
+- 2026-12-19：Batch F 收尾完成，最终1.0.0签名发布包已安装真机并保留用户原任务；等待用户验收后提交并创建 `batch-f-approved`。
+- 2026-12-21：用户确认验收 Batch F，并批准将零点自动预约后天座位作为 Batch G 实施。
 
 ## P0 基线（已验收）
 - 工作区：`C:\Users\26979\Projects\SeatAssistant`；`main` 基线 `b67c950 chore: establish P0 project baseline`，含标签 `p0-approved`。Batch A 开始前工作树干净。
@@ -383,6 +385,34 @@
 - 真实服务器明确拒绝、业务错误与网络超时导致“结果未知”的路径未用真实成功预约去故意制造（避免违反每次成功先取消的约束）；响应分类与状态机已通过单测和代码审查，实际两次成功及取消路径已端到端验证。
 - 两次真实自动提交均由前台启动后的首轮查询触发；服务后台轮询调用同一 `MonitorController.refresh()` 自动预约分支。未单独等待自然“不可预约→可预约”状态变化在锁屏时触发真实建单。
 - E 尚未提交或打标签，等待用户验收；回退点 `batch-d-approved`（提交 `6a9e2a7`）。
+
+## Batch F 收尾记录：版本1.0.0、发布构建修复与最终交付（2026-12-19，已验收 `batch-f-approved`）
+
+### 完成内容
+- 版本升级为 `versionCode=2`、`versionName="1.0.0"`；未新增或升级 Gradle 依赖。
+- UI 面向用户整理：监控页横幅由“Batch E：…”改为“使用说明：…”；旧模拟任务提示去掉 Batch B/C 批次号，改为“旧版本地模拟任务…”。
+- 预约错误文案明确化：`HTTP_ERROR` 显示“预约接口返回非预期 HTTP 状态（如重定向），结果未知”；新增 302/304 分类单测，共 **51项**全部通过。
+- 新增用户文档 `docs/USER_GUIDE.md`：登录、权限、两种模式、1秒风险、自动预约结果处理、`HTTP_ERROR` 含义、隐私、常见问题与构建命令。
+- 新增 `docs/RELEASE_VERIFICATION.md`：最终版本、构建/签名命令、产物哈希、真机验证、发布构建问题根因与修复、验收建议。
+- `.gitignore` 增加 `/.idea/vcs.xml`，自动生成的 IDE 文件不再出现在工作区状态；未纳入提交。
+
+### 发布构建问题与修复
+- 使用工程原有实验性 `buildTypes.release.optimization { enable=true; packageScope=... }` 构建并签名后，真机安装成功但启动立即崩溃：
+  `RuntimeException: Unable to get provider androidx.startup.InitializationProvider` → `IllegalAccessError: Class kotlin.collections.d extended by class ri is inaccessible`。
+- 立即重新覆盖安装调试包恢复真机可用；随后在 `app/build.gradle.kts` 关闭该优化（`isMinifyEnabled=false`、`isShrinkResources=false`，保留正式 release 的非 debuggable 属性），重新构建并签名。
+- 修复后的最终签名发布包已在 V2426A / Android 17 覆盖安装成功：`versionCode=2, versionName=1.0.0`，flags 无 DEBUGGABLE；启动 Status ok、进程保持、logcat 无 FATAL；WebView 加载原站首页并保留原手动登录；点击“监控”正常打开，显示“使用说明”新文案，原用户任务（PAUSED/AUTO_BOOK/W-Z5089/12月19日12:00–22:00/每1秒）完整保留，MonitorService 未运行。未启动监控、未新建或取消任何真实预约。
+
+### 最终验证与产物
+- `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:lintDebug :app:assembleRelease --console=plain --offline`：BUILD SUCCESSFUL。
+- 单测7套件共 **51项**全部通过（新增 `unexpectedRedirectOrNonStandardStatusIsUnknownHttpError`），0失败/错误/跳过；Lint **0 errors、13 warnings**。
+- 调试验证包 `app/build/outputs/apk/debug/app-debug.apk`：11,926,404字节，2026-12-19 13:25:38，SHA-256 `808092D90531E2F518DB6713DC4B3B5A5F8A14D29D0272D0C76095474444654E`。
+- 未签名发布包 `app/build/outputs/apk/release/app-release-unsigned.apk`：7,981,504字节，13:25:43，SHA-256 `650D97EBC6FB5DB89D5A9310E06D8152DE0594592989AD1FB29E0C157C82603B`。
+- **最终签名发布包** `app/build/outputs/apk/release/app-release-signed.apk`：7,998,679字节，13:25:46，SHA-256 `3A393569F396408801C574197CA813E2FA044EF072BF829E24D8BB5FF83CF0F0`。使用本机 `.android/debug.keystore`（CN=Android Debug）v2/v3签名，仅适合个人侧载；后续公开发布应换仓库外专用密钥。设备回拉已安装APK哈希与本地签名包一致。
+- 源码/文档敏感模式扫描57个文件，无真实 JWT/Bearer令牌残留；无密码、Cookie、HAR、签名密钥入库。
+
+### 状态
+- Batch F 改动尚未提交，等待用户验收后提交并创建 `batch-f-approved`；回退点 `batch-e-approved`（提交 `76ab871`）。
+- 真机当前安装最终签名发布包1.0.0，停留在监控页；原用户任务完整保留且暂停，监控服务未运行，服务器未产生新的测试预约。
 
 ## 后续记录规范
 每批记录变更、实际测试证据、待办和验收。单主工作树；有 Git 则先检查状态，验收后可由用户选择打 tag。未经同意不提交、不重置、不覆盖未提交工作。

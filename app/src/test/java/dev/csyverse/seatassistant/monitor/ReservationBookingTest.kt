@@ -79,6 +79,18 @@ class ReservationBookingTest {
     }
 
     @Test
+    fun unexpectedRedirectOrNonStandardStatusIsUnknownHttpError() {
+        assertEquals(
+            BookingOutcome.Failed(MonitorError.HTTP_ERROR, null),
+            ReservationResponseParser.parseBooking(302, ""),
+        )
+        assertEquals(
+            BookingOutcome.Failed(MonitorError.HTTP_ERROR, null),
+            ReservationResponseParser.parseBooking(304, ""),
+        )
+    }
+
+    @Test
     fun malformedSuccessBodyIsUnknownRatherThanConfirmed() {
         val outcome = ReservationResponseParser.parseBooking(200, "<html>not json</html>")
         assertTrue(outcome is BookingOutcome.Failed)

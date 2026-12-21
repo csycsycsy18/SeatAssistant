@@ -500,7 +500,7 @@ internal fun MonitorScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = "Batch E：仅通知模式只读查询；自动提交预约模式在发现可预约时通过当前已登录会话提交一次正常预约，结果以服务器确认为准。未授权通知或未加入电池白名单时后台运行可能受限。",
+                    text = "使用说明：仅通知模式只读查询；自动提交预约模式在发现可预约时通过当前已登录会话提交一次正常预约，结果以服务器确认为准。未授权通知或未加入电池白名单时后台运行可能受限。",
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(12.dp),
                 )
@@ -1054,7 +1054,7 @@ private fun TaskCard(
             if (legacyMock) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "这是 Batch B 的本地模拟任务，与 Batch C 真实数据不兼容。请删除旧任务后重新选择真实座位。",
+                    text = "这是旧版本地模拟任务，与真实数据不兼容。请删除旧任务后重新选择真实座位。",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.error,
@@ -1434,5 +1434,5 @@ private fun validationMessage(error: MonitorValidationError?): String? = when (e
     MonitorValidationError.END_NOT_AFTER_START -> "结束时间必须晚于开始时间。"
     MonitorValidationError.START_IN_PAST -> "该时间段的开始时间已经过去，请选择更晚的时段。"
     MonitorValidationError.INTERVAL_OUT_OF_RANGE -> "查询间隔必须是 1–600 秒之间的整数。"
-    MonitorValidationError.LEGACY_MOCK_TASK -> "这是 Batch B 的本地模拟任务，请删除后使用真实数据重新创建。"
+        MonitorValidationError.LEGACY_MOCK_TASK -> "这是旧版本地模拟任务，请删除后使用真实数据重新创建。"
 }

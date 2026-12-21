@@ -80,7 +80,7 @@ internal class MonitorService : Service() {
                 if (controller.expireIfTargetStarted()) break
                 val untilStartMillis = (
                     MonitorRules.targetStartEpochMillis(before.config) - System.currentTimeMillis()
-                    ).coerceAtLeast(0L)
+                ).coerceAtLeast(0L)
                 val waitMillis = minOf(nextDelay * 1000L, untilStartMillis)
                 if (waitMillis > 0L) {
                     wakeLock?.acquire(waitMillis + WAKE_LOCK_MARGIN_MS)
