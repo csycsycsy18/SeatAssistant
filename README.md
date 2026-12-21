@@ -95,7 +95,7 @@ adb install -r app/build/outputs/apk/release/app-release-signed.apk
 - `versionName = 1.0.0`、`versionCode = 2`
 - Release 构建，非 debuggable
 - 使用本地 Android Debug 证书签名，仅适合个人侧载；如需公开发布，应改用仓库外的专用发布密钥重新签名
-- 正式包 SHA-256：`3A393569F396408801C574197CA813E2FA044EF072BF829E24D8BB5FF83CF0F0`
+- GitHub Release 正式包 SHA-256：`F2BE1C35E34822E583E6D1F8DCF9664E8FD218C5FCCCB842FD79D49780F2424E`
 
 ### 从源码构建
 
